@@ -31,14 +31,19 @@ object PartitionMap {
     /** The disk's own band: its partitions (an extended one as a whole) and free gaps, in disk order. */
     fun segmentsOf(disk: Disk, snapshot: DiskSnapshot): List<Segment> {
         val parts = snapshot.partitionsOf(disk.name).filter { !it.isLogical && !it.isInner }.map { Segment.Part(it) }
-        val free = snapshot.freeOf(disk.name).map { Segment.Free(it) }
+        val free = snapshot.freeOf(disk.name).filterNot { it.isInExtended }.map { Segment.Free(it) }
         return (parts + free).sortedBy { it.start }
     }
 
-    /** The band under a segment: the logical partitions of an extended one, the volumes inside a LUKS one. */
+    /**
+     * The band under a segment: the logical partitions of an extended one with the free space between them,
+     * the volumes inside a LUKS one.
+     */
     fun childrenOf(segment: Segment, snapshot: DiskSnapshot): List<Segment> {
         val p = (segment as? Segment.Part)?.partition ?: return emptyList()
-        return snapshot.childrenOf(p).sortedBy { it.start }.map { Segment.Part(it) }
+        val parts = snapshot.childrenOf(p).map { Segment.Part(it) }
+        val free = if (p.isExtended) snapshot.freeOf(p.disk).filter { it.isInExtended && it.start in p.start until p.start + p.size }.map { Segment.Free(it) } else emptyList()
+        return (parts + free).sortedBy { it.start }
     }
 
     /** Every segment in reading order: each one, then the band under it (keyboard order). */

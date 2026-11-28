@@ -407,8 +407,9 @@ private fun FreeDetails(vm: DisksViewModel, disk: Disk, free: FreeSpace) {
         Text(stringResource(R.string.free_text, sizeText(free.size)), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
         Spacer(Modifier.height(12.dp))
         Row {
-            ToolButton(Icons.Filled.Add, R.string.action_create, enabled = vm.isAllowed(DiskAction.CREATE, disk)) { vm.requestCreate(free) }
+            ToolButton(Icons.Filled.Add, R.string.action_create, enabled = vm.canCreateIn(free)) { vm.requestCreate(free) }
         }
-        vm.blockerOf(DiskAction.CREATE, disk)?.let { BlockerLine(it) }
+        if (free.isInExtended) Text(stringResource(R.string.free_in_extended), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        vm.blockerOf(DiskAction.CREATE, disk)?.takeIf { !free.isInExtended }?.let { BlockerLine(it) }
     }
 }

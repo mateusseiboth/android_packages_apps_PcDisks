@@ -292,7 +292,8 @@
     <string name="content_extended">Extended partition</string>
     <string name="content_luks_open">LUKS encryption, version %1$d, unlocked</string>
     <string name="content_luks_locked">LUKS encryption, version %1$d, locked</string>
-    <string name="content_unknown">Unknown contents</string>
+    <string name="free_in_extended">New partitions cannot be created inside an extended partition. Use free space outside it.</string>
+    <string name="content_unknown">No file system</string>
     <string name="option_automount">Mount at startup</string>
     <string name="option_read_only">Read only</string>
     <string name="type_linux_luks">Linux encrypted (LUKS)</string>

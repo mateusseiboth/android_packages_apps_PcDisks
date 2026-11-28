@@ -172,7 +172,7 @@ private fun freeEntries(vm: DisksViewModel, free: FreeSpace): List<MenuEntry?> {
     return listOf(
         MenuEntry(
             context.getString(R.string.action_create), Icons.Filled.AddCircleOutline, Shortcuts.keysOf(DisksCommand.CREATE),
-            vm.isAllowed(DiskAction.CREATE, disk),
+            vm.canCreateIn(free),
         ) { vm.requestCreate(free) },
     )
 }

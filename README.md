@@ -167,7 +167,7 @@ Every line is `WORD key=value key=value...\n`. Values are percent-encoded UTF-8:
 | Request | Data lines | Meaning |
 |---|---|---|
 | `HELLO` | none: `OK version=1` | |
-| `LIST` | `DISK ... optical= loop= media= image=`, `PART ... parent= mapping= luks= unlocked= attrs= boot=`, `OK formats=`; `DISK name= model= vendor= serial= transport=nvme/sata/usb/mmc/virtio/scsi/other size= lbs= rotational= removable= read_only= table=gpt/mbr/none install=`, then `PART name= disk= number= dev=MAJ:MIN start= size= fs= label= uuid= type= part_name= mount= mounts= ours= vold= system= install= logical= extended= esp= [used= avail=]`, then `FREE disk= start= size=` | sizes and offsets in bytes; `number=0` is a disk formatted as a whole; `mount` is ours first, then vold's, then any |
+| `LIST` | `DISK ... optical= loop= media= image=`, `PART ... parent= mapping= luks= unlocked= attrs= boot=`, `OK formats=`; `DISK name= model= vendor= serial= transport=nvme/sata/usb/mmc/virtio/scsi/other size= lbs= rotational= removable= read_only= table=gpt/mbr/none install=`, then `PART name= disk= number= dev=MAJ:MIN start= size= fs= label= uuid= type= part_name= mount= mounts= ours= vold= system= install= logical= extended= esp= [used= avail=]`, then `FREE disk= start= size= extended=` | sizes and offsets in bytes; `number=0` is a disk formatted as a whole; `mount` is ours first, then vold's, then any |
 | `MOUNT part= [read_only=1]` | none: `OK path=` | mounts under `/mnt/pcdisks` (already ours: its path) |
 | `UNMOUNT part=` or `UNMOUNT path=` | | only our own mounts (`not_ours` otherwise) |
 | `FORMAT part= fs=ext4/exfat/ntfs/vfat label=` | `STEP step=wipe/format/type` | |

@@ -81,7 +81,7 @@ class DisksClient(private val transport: Transport) {
         DiskSnapshot(
             disks = lines.filter { it.word == "DISK" }.map { it.toDisk() },
             partitions = lines.filter { it.word == "PART" }.map { it.toPartition() },
-            free = lines.filter { it.word == "FREE" }.map { FreeSpace(it["disk"].orEmpty(), it.long("start"), it.long("size")) },
+            free = lines.filter { it.word == "FREE" }.map { FreeSpace(it["disk"].orEmpty(), it.long("start"), it.long("size"), it.long("extended") == 1L) },
             formats = lines.last { it.word == "OK" }["formats"].orEmpty().split(',').filter { it.isNotEmpty() }.toSet(),
         )
     }

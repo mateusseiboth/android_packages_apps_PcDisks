@@ -292,7 +292,8 @@
     <string name="content_extended">Partição estendida</string>
     <string name="content_luks_open">Criptografia LUKS, versão %1$d, desbloqueada</string>
     <string name="content_luks_locked">Criptografia LUKS, versão %1$d, bloqueada</string>
-    <string name="content_unknown">Conteúdo desconhecido</string>
+    <string name="free_in_extended">Não é possível criar partições dentro de uma partição estendida. Use o espaço livre fora dela.</string>
+    <string name="content_unknown">Sem sistema de arquivos</string>
     <string name="option_automount">Montar ao iniciar</string>
     <string name="option_read_only">Somente leitura</string>
     <string name="type_linux_luks">Linux criptografado (LUKS)</string>

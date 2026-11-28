@@ -255,7 +255,7 @@ static int add_gap(const struct part_table *t, uint64_t from, uint64_t to, struc
 	uint64_t end = (to + 1) / align * align; /* exclusive */
 	if (count >= max || end <= start || end - start < MIN_GAP_ALIGNS * align)
 		return count;
-	out[count] = (struct gap){ start, end - start };
+	out[count] = (struct gap){ .start = start, .size = end - start };
 	return count + 1;
 }
 
@@ -278,6 +278,37 @@ int find_gaps(const struct part_table *t, struct gap *out, int max)
 	}
 	if (t->last_usable >= cursor)
 		count = add_gap(t, cursor, t->last_usable, out, count, max);
+	return count;
+}
+
+/* One alignment unit before each logical partition holds its extended boot record. */
+int find_logical_gaps(const struct part_table *t, struct gap *out, int count, int max)
+{
+	const struct part_entry *logical[PART_MAX];
+	uint64_t align = ALIGN_BYTES / t->lbs ? ALIGN_BYTES / t->lbs : 1;
+	for (int i = 0; i < t->count; i++) {
+		const struct part_entry *ext = &t->entries[i];
+		if (!ext->is_extended || ext->is_logical)
+			continue;
+		int n = 0;
+		for (int k = 0; k < t->count; k++)
+			if (t->entries[k].is_logical)
+				logical[n++] = &t->entries[k];
+		qsort(logical, (size_t)n, sizeof *logical, compare_entries);
+		uint64_t cursor = ext->start + align, end = ext->start + ext->size;
+		int first = count;
+		for (int k = 0; k < n; k++) {
+			uint64_t ebr = logical[k]->start > align ? logical[k]->start - align : 0;
+			if (ebr > cursor)
+				count = add_gap(t, cursor, ebr - 1, out, count, max);
+			uint64_t next = logical[k]->start + logical[k]->size + align;
+			cursor = next > cursor ? next : cursor;
+		}
+		if (end > cursor)
+			count = add_gap(t, cursor, end - 1, out, count, max);
+		for (int k = first; k < count; k++)
+			out[k].in_extended = 1;
+	}
 	return count;
 }
 

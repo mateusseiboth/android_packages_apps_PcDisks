@@ -334,9 +334,14 @@ class DisksViewModel(app: Application) : AndroidViewModel(app) {
 
     fun requestDelete(p: Partition) = request(PartitionAction.DELETE, p)
 
+    /** Partitions are created on the disk itself; logical partitions inside an extended one are read only. */
+    fun canCreateIn(free: FreeSpace): Boolean {
+        val disk = snapshot.disk(free.disk) ?: return false
+        return !free.isInExtended && isAllowed(DiskAction.CREATE, disk)
+    }
+
     fun requestCreate(free: FreeSpace) {
-        val disk = snapshot.disk(free.disk) ?: return
-        if (isAllowed(DiskAction.CREATE, disk)) dialog = DisksDialog.Create(free)
+        if (canCreateIn(free)) dialog = DisksDialog.Create(free)
     }
 
     private val diskDialogs: Map<DiskAction, (String) -> DisksDialog> = mapOf(

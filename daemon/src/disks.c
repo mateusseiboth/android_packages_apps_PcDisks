@@ -166,6 +166,12 @@ static void apply_table_entry(struct partition_info *p, const struct part_table 
 		return;
 	p->is_logical = e->is_logical;
 	p->is_extended = e->is_extended;
+	/* The kernel's node of an extended partition covers only its first boot record (1 kB): the table
+	 * says how far it really goes. */
+	if (e->is_extended) {
+		p->start = e->start * t->lbs;
+		p->size = e->size * t->lbs;
+	}
 	snprintf(p->part_name, sizeof p->part_name, "%s", e->name);
 	if (t->kind == TABLE_GPT)
 		format_guid(e->type, p->type, sizeof p->type);
@@ -306,10 +312,10 @@ static int is_partition_entry(const struct sys_env *env, const char *name)
 static void add_gaps(struct disk_list *l, const struct disk_info *d, const struct part_table *t)
 {
 	struct gap gaps[GAP_MAX];
-	int n = find_gaps(t, gaps, GAP_MAX);
+	int n = find_logical_gaps(t, gaps, find_gaps(t, gaps, GAP_MAX), GAP_MAX);
 	for (int i = 0; i < n && l->gap_count < GAP_MAX; i++) {
 		struct gap_info *g = &l->gaps[l->gap_count++];
-		*g = (struct gap_info){ .start = gaps[i].start * t->lbs, .size = gaps[i].size * t->lbs };
+		*g = (struct gap_info){ .start = gaps[i].start * t->lbs, .size = gaps[i].size * t->lbs, .in_extended = gaps[i].in_extended };
 		memcpy(g->disk, d->name, sizeof g->disk);
 	}
 }

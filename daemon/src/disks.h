@@ -52,6 +52,7 @@ struct disk_info {
 struct gap_info {
 	char disk[32];
 	uint64_t start, size; /* bytes */
+	int in_extended;
 };
 
 struct disk_list {

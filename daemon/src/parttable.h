@@ -29,6 +29,7 @@ struct part_entry {
 
 struct gap {
 	uint64_t start, size; /* sectors, aligned to ALIGN_BYTES */
+	int in_extended;      /* inside an MBR extended partition: shown, but no partition is created there */
 };
 
 struct part_table {
@@ -48,6 +49,8 @@ struct part_table {
 int read_part_table(int fd, unsigned lbs, uint64_t sectors, struct part_table *t);
 const struct part_entry *find_entry(const struct part_table *t, int number);
 int find_gaps(const struct part_table *t, struct gap *out, int max);
+/* The free space inside each MBR extended partition, between its logical partitions; count, appended at out. */
+int find_logical_gaps(const struct part_table *t, struct gap *out, int count, int max);
 void format_guid(const uint8_t g[16], char *out, size_t cap);
 int parse_guid(const char *text, uint8_t out[16]);
 /* The type a partition should carry for fs ("ext4", "vfat"...): GPT GUID text and MBR byte. */

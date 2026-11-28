@@ -91,7 +91,8 @@ data class Partition(
 /** Kept by pc-disksd across starts, by file system UUID. */
 data class MountOptions(val automount: Boolean, val readOnly: Boolean, val name: String)
 
-data class FreeSpace(val disk: String, val start: Long, val size: Long)
+/** Free space; [isInExtended] when it lies inside an MBR extended partition, where none is created. */
+data class FreeSpace(val disk: String, val start: Long, val size: Long, val isInExtended: Boolean = false)
 
 /** Everything pc-disksd lists, in its order (disks by name, partitions by number). */
 data class DiskSnapshot(

@@ -175,6 +175,7 @@ static void send_gap(const struct request *q, const struct gap_info *g)
 	line_add(&l, "disk", g->disk);
 	line_add_u64(&l, "start", g->start);
 	line_add_u64(&l, "size", g->size);
+	line_add_u64(&l, "extended", (unsigned long long)g->in_extended);
 	send_line(q, &l);
 }
 
