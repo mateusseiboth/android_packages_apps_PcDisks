@@ -232,6 +232,11 @@ and socket types, `pc_disks_mnt_file` for `/mnt/pcdisks` and `pc_disks_media_fil
 - Health needs ATA pass-through: USB bridges that do not pass ATA commands, memory cards and virtual disks show
   "Health not available".
 
+## License
+
+Apache License 2.0, see [LICENSE](LICENSE). Copyright 2026 Mateus Seiboth. Third-party code keeps its own
+license (see Credits).
+
 ## Credits
 
 This app is part of LineageOS for PCs and builds on:
