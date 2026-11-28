@@ -11,14 +11,30 @@
 #include <unistd.h>
 
 #include "fsprobe.h"
+#include "luks.h"
 #include "util.h"
 
 #define ESP_GUID "C12A7328-F81F-11D2-BA4B-00A0C93EC93B"
 #define MBR_ESP 0xef
 
+#define LOOP_TAG "pcdisks:"
+
+/* The listing's sys_ops: loop devices are listed only when Disks attached them. */
+static const struct sys_ops *LIST_OPS;
+
+static int is_our_loop(const struct sys_env *env, const char *name, char *image, size_t cap)
+{
+	char tag[96];
+	if (strncmp(name, "loop", 4) || !LIST_OPS || LIST_OPS->read_loop_name(env, name, tag, sizeof tag) ||
+	    strncmp(tag, LOOP_TAG, strlen(LOOP_TAG)))
+		return 0;
+	snprintf(image, cap, "%s", tag + strlen(LOOP_TAG));
+	return 1;
+}
+
 static int is_candidate(const char *name)
 {
-	static const char *const SKIPPED[] = { "loop", "ram", "zram", "dm-", "md", "sr", "fd", "nbd", "zd" };
+	static const char *const SKIPPED[] = { "loop", "ram", "zram", "dm-", "md", "fd", "nbd", "zd" };
 	for (size_t i = 0; i < sizeof SKIPPED / sizeof *SKIPPED; i++)
 		if (!strncmp(name, SKIPPED[i], strlen(SKIPPED[i])))
 			return 0;
@@ -69,7 +85,7 @@ static void read_transport(const struct sys_env *env, struct disk_info *d)
 {
 	static const struct {
 		const char *mark, *transport;
-	} MARKS[] = { { "/usb", "usb" }, { "/nvme", "nvme" }, { "/mmc", "mmc" }, { "/virtio", "virtio" },
+	} MARKS[] = { { "/block/sr", "optical" }, { "/block/loop", "loop" }, { "/usb", "usb" }, { "/nvme", "nvme" }, { "/mmc", "mmc" }, { "/virtio", "virtio" },
 		      { "/ata", "sata" }, { "/host", "scsi" } };
 	char path[PATH_MAX], real[PATH_MAX];
 	snprintf(path, sizeof path, "%s/class/block/%s", env->sysfs, d->name);
@@ -128,6 +144,9 @@ static void read_disk(const struct sys_env *env, const char *name, struct disk_i
 	d->rotational = (int)read_sys_u64(env, name, "queue/rotational", 0);
 	d->removable = (int)read_sys_u64(env, name, "removable", 0);
 	d->read_only = (int)read_sys_u64(env, name, "ro", 0);
+	d->is_optical = !strncmp(name, "sr", 2);
+	d->is_loop = is_our_loop(env, name, d->image, sizeof d->image);
+	d->has_media = d->size > 0;
 }
 
 /* ---- partitions ----------------------------------------------------------------------- */
@@ -153,6 +172,8 @@ static void apply_table_entry(struct partition_info *p, const struct part_table 
 	else
 		snprintf(p->type, sizeof p->type, "0x%02x", e->mbr_type);
 	p->is_esp = !strcmp(p->type, ESP_GUID) || e->mbr_type == MBR_ESP;
+	p->attrs = e->attrs;
+	p->is_boot = e->is_boot;
 }
 
 /* Btrfs shows an anonymous device in mountinfo: its source path tells the partition. */
@@ -247,9 +268,34 @@ static int list_names(const char *dir, int (*keep)(const struct sys_env *, const
 	return n;
 }
 
+/* Optical drives and card readers are listed without media too; loop devices only when Disks attached them. */
 static int is_listed_disk(const struct sys_env *env, const char *name)
 {
-	return is_candidate(name) && !has_sys_file(env, name, "partition") && read_sys_u64(env, name, "size", 0) > 0;
+	char image[96];
+	if (has_sys_file(env, name, "partition"))
+		return 0;
+	if (!strncmp(name, "loop", 4))
+		return is_our_loop(env, name, image, sizeof image) && read_sys_u64(env, name, "size", 0) > 0;
+	return is_candidate(name) &&
+	       (read_sys_u64(env, name, "size", 0) > 0 || read_sys_u64(env, name, "removable", 0) || !strncmp(name, "sr", 2));
+}
+
+static int is_holder_entry(const struct sys_env *env, const char *name)
+{
+	(void)env;
+	return !strncmp(name, "dm-", 3);
+}
+
+static void read_luks_state(const struct sys_env *env, struct partition_info *p)
+{
+	char dev[PATH_MAX];
+	struct luks_header h;
+	snprintf(dev, sizeof dev, "%s/%s", env->dev_dir, p->name);
+	int fd = open(dev, O_RDONLY | O_CLOEXEC);
+	if (fd >= 0 && !read_luks_header(fd, &h))
+		p->luks_version = h.version;
+	if (fd >= 0)
+		close(fd);
 }
 
 static int is_partition_entry(const struct sys_env *env, const char *name)
@@ -265,6 +311,32 @@ static void add_gaps(struct disk_list *l, const struct disk_info *d, const struc
 		struct gap_info *g = &l->gaps[l->gap_count++];
 		*g = (struct gap_info){ .start = gaps[i].start * t->lbs, .size = gaps[i].size * t->lbs };
 		memcpy(g->disk, d->name, sizeof g->disk);
+	}
+}
+
+#define MAX_DEPTH 2
+
+/* Volumes the kernel stacks on a partition (an open LUKS volume, LVM logical volumes): its sysfs holders. */
+static void add_children(const struct sys_env *env, const struct mount_table *mounts, struct disk_list *l,
+			 struct partition_info *parent, int depth)
+{
+	char dir[PATH_MAX], names[8][32], path[PATH_MAX];
+	if (!strcmp(parent->fs, "luks"))
+		read_luks_state(env, parent);
+	snprintf(dir, sizeof dir, "%s/class/block/%s/holders", env->sysfs, parent->name);
+	int n = depth < MAX_DEPTH ? list_names(dir, is_holder_entry, env, names, 8) : 0;
+	for (int i = 0; i < n && l->part_count < PARTITION_MAX; i++) {
+		char parent_name[32];
+		snprintf(parent_name, sizeof parent_name, "%s", parent->name);
+		struct partition_info *c = &l->parts[l->part_count++];
+		read_partition(env, mounts, NULL, parent->disk, names[i], c);
+		c->number = -1;
+		snprintf(c->parent, sizeof c->parent, "%s", parent_name);
+		snprintf(path, sizeof path, "%s/class/block/%s/dm/name", env->sysfs, names[i]);
+		if (read_text(path, c->mapping, sizeof c->mapping))
+			c->mapping[0] = 0;
+		parent->is_unlocked = 1;
+		add_children(env, mounts, l, c, depth + 1);
 	}
 }
 
@@ -291,14 +363,32 @@ static void add_disk(const struct sys_env *env, const struct mount_table *mounts
 	snprintf(dir, sizeof dir, "%s/class/block/%s", env->sysfs, name);
 	int n = list_names(dir, is_partition_entry, env, parts, PART_MAX);
 	d->has_partitions = n > 0;
-	for (int i = 0; i < n && l->part_count < PARTITION_MAX; i++)
+	for (int i = 0; i < n && l->part_count < PARTITION_MAX; i++) {
 		read_partition(env, mounts, &table, name, parts[i], &l->parts[l->part_count++]);
+		add_children(env, mounts, l, &l->parts[l->part_count - 1], 0);
+	}
 	if (!n && table.kind == TABLE_NONE && l->part_count < PARTITION_MAX) {
 		struct partition_info *whole = &l->parts[l->part_count];
 		read_partition(env, mounts, NULL, name, name, whole);
 		l->part_count += strcmp(whole->fs, "unknown") || whole->mount_count ? 1 : 0;
+		if (l->part_count && &l->parts[l->part_count - 1] == whole)
+			add_children(env, mounts, l, whole, 0);
 	}
 	add_gaps(l, d, &table);
+}
+
+/* A volume inside a partition that the system uses makes the partition used too. */
+static void apply_parent_marks(struct disk_list *l)
+{
+	for (int round = 0; round < MAX_DEPTH; round++)
+		for (int i = 0; i < l->part_count; i++) {
+			const struct partition_info *c = &l->parts[i];
+			struct partition_info *p = (struct partition_info *)find_listed_partition(l, c->parent);
+			if (!*c->parent || !p)
+				continue;
+			p->is_system |= c->is_system || c->is_install;
+			p->is_install |= c->is_install;
+		}
 }
 
 static void apply_install_mark(struct disk_list *l)
@@ -317,6 +407,7 @@ int find_disks(const struct sys_env *env, const struct sys_ops *ops, struct disk
 	static char names[DISK_MAX][32];
 	char dir[PATH_MAX];
 	memset(out, 0, sizeof *out);
+	LIST_OPS = ops;
 	read_mounts(env, &mounts);
 	if (find_install_partition(env, ops, &mounts, out->install, sizeof out->install))
 		out->install[0] = 0;
@@ -325,6 +416,7 @@ int find_disks(const struct sys_env *env, const struct sys_ops *ops, struct disk
 	for (int i = 0; i < n; i++)
 		add_disk(env, &mounts, out, names[i]);
 	apply_install_mark(out);
+	apply_parent_marks(out);
 	return 0;
 }
 
@@ -352,7 +444,8 @@ int is_protected(const struct partition_info *p)
 int is_disk_busy(const struct disk_list *l, const char *disk)
 {
 	for (int i = 0; i < l->part_count; i++)
-		if (!strcmp(l->parts[i].disk, disk) && (l->parts[i].mount_count || is_protected(&l->parts[i])))
+		if (!strcmp(l->parts[i].disk, disk) &&
+		    (l->parts[i].mount_count || is_protected(&l->parts[i]) || l->parts[i].is_unlocked))
 			return 1;
 	return 0;
 }

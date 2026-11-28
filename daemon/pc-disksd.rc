@@ -1,6 +1,14 @@
-# pc-disksd: started by Disks (ctl.start) when it opens; stays up so later connections are quick.
+# pc-disksd: Disks' root service. It starts when the boot completes, mounts the partitions set to mount at
+# startup and applies saved power settings (/data/misc/pcdisks), then serves Disks; Disks also starts it
+# with ctl.start when it is not running.
 on post-fs
     mkdir /mnt/pcdisks 0755 root system
+
+on post-fs-data
+    mkdir /data/misc/pcdisks 0700 root root
+
+on property:sys.boot_completed=1
+    start pc_disksd
 
 service pc_disksd /system_ext/bin/pc-disksd
     user root

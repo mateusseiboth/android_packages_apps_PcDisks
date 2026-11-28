@@ -20,6 +20,8 @@ struct part_entry {
 	uint8_t unique[16];
 	char name[80];         /* GPT partition name */
 	uint8_t mbr_type;
+	uint64_t attrs;        /* GPT attribute bits */
+	int is_boot;           /* MBR active flag */
 	int is_logical;        /* MBR logical partition: listed, never changed */
 	int is_extended;       /* MBR extended container */
 	int slot;              /* GPT entry index, MBR primary index */
@@ -60,5 +62,17 @@ int add_partition(struct part_table *t, uint64_t start, uint64_t size, const cha
 		  const uint8_t random[16], int *number);
 int remove_partition(struct part_table *t, int number);
 int change_type(struct part_table *t, int number, const char *fs);
+/* Edits of an entry: NULL or negative values leave a field as it is. type: GPT GUID text or MBR "0xNN". */
+struct entry_edit {
+	const char *type;
+	const char *name;
+	long long attrs; /* GPT */
+	int is_boot;     /* MBR */
+};
+int edit_partition(struct part_table *t, int number, const struct entry_edit *edit);
+/* New size in sectors; it must not reach the next partition or the end of the usable area. */
+int resize_partition(struct part_table *t, int number, uint64_t size);
+/* The largest size (sectors) the partition can grow to: up to the next partition or the usable end. */
+uint64_t find_max_size(const struct part_table *t, int number);
 /* Writes the table (GPT: both copies, with their checksums; a new GPT also writes the protective MBR). */
 int write_part_table(int fd, const struct part_table *t, int is_new);

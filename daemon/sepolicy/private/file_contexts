@@ -1,3 +1,4 @@
 /(system_ext|system/system_ext)/bin/pc-disksd    u:object_r:pc_disksd_exec:s0
 /dev/socket/pc_disksd                           u:object_r:pc_disksd_socket:s0
 /mnt/pcdisks(/.*)?                              u:object_r:pc_disks_mnt_file:s0
+/data/misc/pcdisks(/.*)?                        u:object_r:pc_disks_data_file:s0

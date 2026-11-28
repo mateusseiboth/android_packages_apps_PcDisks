@@ -26,6 +26,12 @@ struct partition_info {
 	int is_vold;    /* mounted by vold (/mnt/media_rw) */
 	int is_system;  /* one of Android's own mount points */
 	int is_install; /* holds the running install */
+	char parent[32]; /* a volume inside another (dm-crypt, LVM): the partition it lives in */
+	char mapping[64]; /* its device-mapper name */
+	int luks_version; /* fs "luks": 1 or 2 */
+	int is_unlocked;  /* LUKS with its volume open */
+	uint64_t attrs;   /* GPT attribute bits */
+	int is_boot;      /* MBR active flag */
 	uint64_t used, avail;
 	int has_space;
 };
@@ -39,6 +45,8 @@ struct disk_info {
 	enum table_kind table;
 	int holds_install;
 	int has_partitions; /* the kernel lists partitions */
+	int is_optical, is_loop, has_media;
+	char image[96]; /* a disk image Disks attached: its name */
 };
 
 struct gap_info {

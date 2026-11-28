@@ -3,6 +3,8 @@
 #include <errno.h>
 #include <fcntl.h>
 #include <linux/blkpg.h>
+#include <linux/cdrom.h>
+#include <linux/dm-ioctl.h>
 #include <linux/loop.h>
 #include <linux/mount.h>
 #include <linux/nvme_ioctl.h>
@@ -183,8 +185,10 @@ static int linux_tell_partition(const struct sys_env *env, const char *disk, enu
 				uint64_t start, uint64_t length)
 {
 	struct blkpg_partition part = { .start = (long long)start, .length = (long long)length, .pno = number };
+	static const int OPS[] = { [PART_ADDED] = BLKPG_ADD_PARTITION, [PART_REMOVED] = BLKPG_DEL_PARTITION,
+				   [PART_RESIZED] = BLKPG_RESIZE_PARTITION };
 	struct blkpg_ioctl_arg arg = {
-		.op = change == PART_ADDED ? BLKPG_ADD_PARTITION : BLKPG_DEL_PARTITION,
+		.op = OPS[change],
 		.datalen = sizeof part,
 		.data = &part,
 	};
@@ -256,9 +260,170 @@ static int linux_fill_random(const struct sys_env *env, void *buf, size_t len)
 	return getrandom(buf, len, 0) == (ssize_t)len ? 0 : -1;
 }
 
+
+/* ---- loop devices --------------------------------------------------------------------- */
+
+#define NODE_TRIES 50
+#define NODE_WAIT_US 20000
+
+static int open_when_present(const char *path, int flags)
+{
+	for (int i = 0; i < NODE_TRIES; i++) {
+		int fd = open(path, flags);
+		if (fd >= 0 || errno != ENOENT)
+			return fd;
+		usleep(NODE_WAIT_US);
+	}
+	return -1;
+}
+
+static int linux_read_loop_name(const struct sys_env *env, const char *loop_name, char *out, size_t cap)
+{
+	char dev[256];
+	struct loop_info64 info;
+	snprintf(dev, sizeof dev, "%s/%s", env->dev_dir, loop_name);
+	int fd = open(dev, O_RDONLY | O_CLOEXEC);
+	int failed = fd < 0 || ioctl(fd, LOOP_GET_STATUS64, &info);
+	if (fd >= 0)
+		close(fd);
+	if (failed)
+		return -1;
+	snprintf(out, cap, "%.*s", (int)sizeof info.lo_file_name, (const char *)info.lo_file_name);
+	return 0;
+}
+
+/* Partitions inside the image show too (LO_FLAGS_PARTSCAN); it stays until it is detached. */
+static int linux_attach_loop(const struct sys_env *env, int fd, int read_only, const char *tag, char *out, size_t cap)
+{
+	int ctl = open("/dev/loop-control", O_RDWR | O_CLOEXEC);
+	int n = ctl >= 0 ? ioctl(ctl, LOOP_CTL_GET_FREE) : -1;
+	if (ctl >= 0)
+		close(ctl);
+	if (n < 0)
+		return -1;
+	char dev[64];
+	snprintf(dev, sizeof dev, "%s/loop%d", env->dev_dir, n);
+	int loop = open_when_present(dev, O_RDWR | O_CLOEXEC);
+	struct loop_config cfg = { .fd = (unsigned)fd,
+				   .info = { .lo_flags = LO_FLAGS_PARTSCAN | (read_only ? LO_FLAGS_READ_ONLY : 0) } };
+	snprintf((char *)cfg.info.lo_file_name, sizeof cfg.info.lo_file_name, "%s", tag);
+	int failed = loop < 0 || ioctl(loop, LOOP_CONFIGURE, &cfg);
+	if (loop >= 0)
+		close(loop);
+	snprintf(out, cap, "loop%d", n);
+	return failed ? -1 : 0;
+}
+
+static int linux_detach_loop(const struct sys_env *env, const char *loop_name)
+{
+	char dev[256];
+	snprintf(dev, sizeof dev, "%s/%s", env->dev_dir, loop_name);
+	int fd = open(dev, O_RDONLY | O_CLOEXEC);
+	int failed = fd < 0 || ioctl(fd, LOOP_CLR_FD, 0);
+	if (fd >= 0)
+		close(fd);
+	return failed ? -1 : 0;
+}
+
+static int linux_eject_media(const struct sys_env *env, const char *disk)
+{
+	char dev[256];
+	snprintf(dev, sizeof dev, "%s/%s", env->dev_dir, disk);
+	int fd = open(dev, O_RDONLY | O_NONBLOCK | O_CLOEXEC);
+	int failed = fd < 0 || ioctl(fd, CDROMEJECT, 0);
+	if (fd >= 0)
+		close(fd);
+	return failed ? -1 : 0;
+}
+
+/* ---- device mapper (dm-crypt) ---------------------------------------------------------- */
+
+#define DM_BUFFER 4096
+
+struct dm_request {
+	struct dm_ioctl io;
+	char data[DM_BUFFER];
+};
+
+static void init_dm(struct dm_request *r, const char *name)
+{
+	memset(r, 0, sizeof *r);
+	r->io.version[0] = DM_VERSION_MAJOR;
+	r->io.data_size = sizeof *r;
+	r->io.data_start = sizeof r->io;
+	snprintf(r->io.name, sizeof r->io.name, "%s", name);
+}
+
+static int run_dm(const struct sys_env *env, unsigned long request, struct dm_request *r)
+{
+	int fd = open(env->dm_control, O_RDWR | O_CLOEXEC);
+	int failed = fd < 0 || ioctl(fd, request, r);
+	if (fd >= 0)
+		close(fd);
+	return failed ? -1 : 0;
+}
+
+static void write_hex(char *out, const uint8_t *key, size_t len)
+{
+	static const char DIGITS[] = "0123456789abcdef";
+	for (size_t i = 0; i < len; i++) {
+		out[i * 2] = DIGITS[key[i] >> 4];
+		out[i * 2 + 1] = DIGITS[key[i] & 15];
+	}
+	out[len * 2] = 0;
+}
+
+static int load_crypt_table(const struct sys_env *env, struct dm_request *r, const char *cipher, const uint8_t *key,
+			    size_t key_len, const char *dev, uint64_t offset, uint64_t sectors)
+{
+	char hex[2 * 128 + 1];
+	if (key_len > 128)
+		return -1;
+	struct dm_target_spec *spec = (struct dm_target_spec *)r->data;
+	char *params = r->data + sizeof *spec;
+	write_hex(hex, key, key_len);
+	r->io.target_count = 1;
+	spec->sector_start = 0;
+	spec->length = sectors;
+	snprintf(spec->target_type, sizeof spec->target_type, "crypt");
+	snprintf(params, DM_BUFFER - sizeof *spec, "%s %s 0 %s %llu", cipher, hex, dev, (unsigned long long)offset);
+	spec->next = (uint32_t)((sizeof *spec + strlen(params) + 8) & ~7u);
+	memset(hex, 0, sizeof hex);
+	int failed = run_dm(env, DM_TABLE_LOAD, r);
+	memset(params, 0, DM_BUFFER - sizeof *spec);
+	return failed;
+}
+
+static int linux_create_crypt(const struct sys_env *env, const char *name, const char *cipher, const uint8_t *key,
+			      size_t key_len, const char *dev, uint64_t offset, uint64_t sectors)
+{
+	static struct dm_request r;
+	init_dm(&r, name);
+	if (run_dm(env, DM_DEV_CREATE, &r))
+		return -1;
+	init_dm(&r, name);
+	int failed = load_crypt_table(env, &r, cipher, key, key_len, dev, offset, sectors);
+	init_dm(&r, name);
+	failed = failed || run_dm(env, DM_DEV_SUSPEND, &r); /* no SUSPEND flag: resume, the table goes live */
+	if (failed) {
+		init_dm(&r, name);
+		run_dm(env, DM_DEV_REMOVE, &r);
+	}
+	return failed ? -1 : 0;
+}
+
+static int linux_remove_mapping(const struct sys_env *env, const char *name)
+{
+	static struct dm_request r;
+	init_dm(&r, name);
+	return run_dm(env, DM_DEV_REMOVE, &r);
+}
+
 static const struct sys_ops LINUX_OPS = {
 	linux_mount,	      linux_umount,	   linux_run_tool,    linux_find_loop_backing, linux_mount_idmapped,
 	linux_tell_partition, linux_reread_table, linux_ata_command, linux_nvme_admin,	     linux_fill_random,
+	linux_read_loop_name, linux_attach_loop,  linux_detach_loop, linux_eject_media,	     linux_create_crypt,
+	linux_remove_mapping,
 };
 
 static const struct sys_env LINUX_ENV = {
@@ -274,6 +439,17 @@ static const struct sys_env LINUX_ENV = {
 	.mkfs_ntfs = "/system/bin/mkfs.ntfs",
 	.newfs_msdos = "/system/bin/newfs_msdos",
 	.context = "u:object_r:pc_disks_media_file:s0",
+	.make_f2fs = "/system/bin/make_f2fs",
+	.resize2fs = "/system/bin/resize2fs",
+	.resize_f2fs = "/system/bin/resize.f2fs",
+	.e2fsck = "/system/bin/e2fsck",
+	.fsck_f2fs = "/system/bin/fsck.f2fs",
+	.fsck_exfat = "/system/bin/fsck.exfat",
+	.fsck_ntfs = "/system/bin/fsck.ntfs",
+	.fsck_msdos = "/system/bin/fsck_msdos",
+	.mkfs_btrfs = "/system/bin/mkfs.btrfs",
+	.config_dir = "/data/misc/pcdisks",
+	.dm_control = "/dev/device-mapper",
 };
 
 const struct sys_env *linux_sys_env(void) { return &LINUX_ENV; }

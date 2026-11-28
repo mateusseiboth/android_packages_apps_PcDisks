@@ -88,10 +88,11 @@ static int is_free_dir(const char *path)
 }
 
 /* <root>/<label>, <root>/<label> 2, ...; the partition's name when it has no label. */
-static int build_mount_path(const struct sys_env *env, const struct partition_info *p, char *out, size_t cap)
+static int build_mount_path(const struct sys_env *env, const struct partition_info *p, const char *name, char *out,
+			    size_t cap)
 {
 	char base[160];
-	sanitize_name(p->label, base, sizeof base);
+	sanitize_name(name && *name ? name : p->label, base, sizeof base);
 	if (!*base)
 		snprintf(base, sizeof base, "%s", p->name);
 	for (int i = 1; i <= MAX_SAME_NAME; i++) {
@@ -161,7 +162,7 @@ static int mount_posix(const struct sys_env *env, const struct sys_ops *ops, con
 }
 
 const char *mount_partition(const struct sys_env *env, const struct sys_ops *ops, const struct partition_info *p,
-			    int read_only, unsigned caller, char *path, size_t cap)
+			    const char *name, int read_only, unsigned caller, char *path, size_t cap)
 {
 	const struct fs_rule *r = find_fs_rule(p->fs);
 	char dev[PATH_MAX];
@@ -173,7 +174,9 @@ const char *mount_partition(const struct sys_env *env, const struct sys_ops *ops
 		return "mounted";
 	if (!r)
 		return "unsupported_fs";
-	if (build_mount_path(env, p, path, cap))
+	if (is_protected(p))
+		return "protected";
+	if (build_mount_path(env, p, name, path, cap))
 		return "mount_failed";
 	snprintf(dev, sizeof dev, "%s/%s", env->dev_dir, p->name);
 	unsigned owner = find_files_uid(env, caller);

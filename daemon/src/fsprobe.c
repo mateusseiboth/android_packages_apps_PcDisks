@@ -40,6 +40,12 @@ static void read_uuid(const unsigned char *u, char *out, size_t cap)
 		 u[3], u[4], u[5], u[6], u[7], u[8], u[9], u[10], u[11], u[12], u[13], u[14], u[15]);
 }
 
+/* LUKS keeps its UUID as text; LUKS1 has no label field (offset 24 is LUKS2's). */
+static void read_text_uuid(const unsigned char *u, char *out, size_t cap)
+{
+	read_ascii(u, 40, out, cap);
+}
+
 static void read_ntfs_serial(const unsigned char *u, char *out, size_t cap)
 {
 	snprintf(out, cap, "%02X%02X%02X%02X%02X%02X%02X%02X", u[7], u[6], u[5], u[4], u[3], u[2], u[1], u[0]);
@@ -63,7 +69,7 @@ static const struct signature {
 	size_t uuid_len;
 	uuid_reader read_uuid;
 } SIGNATURES[] = {
-	{ "luks", 0, "LUKS\xba\xbe", 6, 0, 0, NULL, 0, 0, NULL },
+	{ "luks", 0, "LUKS\xba\xbe", 6, 24, 48, read_ascii, 168, 40, read_text_uuid },
 	{ "bitlocker", 3, "-FVE-FS-", 8, 0, 0, NULL, 0, 0, NULL },
 	{ "lvm", 512, "LABELONE", 8, 0, 0, NULL, 0, 0, NULL },
 	{ "raid", 4096, "\xfc\x4e\x2b\xa9", 4, 0, 0, NULL, 0, 0, NULL },

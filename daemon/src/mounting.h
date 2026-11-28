@@ -11,9 +11,10 @@
 
 #define FILES_PACKAGE "org.lineageos.pcfiles"
 
-/* NULL on success (path gets the mount point), else an error code. */
+/* NULL on success (path gets the mount point), else an error code. name: the mount folder's name, NULL for
+ * the label. */
 const char *mount_partition(const struct sys_env *env, const struct sys_ops *ops, const struct partition_info *p,
-			    int read_only, unsigned caller, char *path, size_t cap);
+			    const char *name, int read_only, unsigned caller, char *path, size_t cap);
 const char *unmount_partition(const struct sys_env *env, const struct sys_ops *ops, const struct partition_info *p);
 /* path: one of our mount points (Files' eject). */
 const char *unmount_path(const struct sys_env *env, const struct sys_ops *ops, const struct disk_list *l, const char *path);

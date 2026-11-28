@@ -27,17 +27,35 @@
 #define SENSE_DESCRIPTORS 0x72
 #define ATA_STATUS_DESCRIPTOR 0x09
 
-static void build_cdb(uint8_t cdb[16], uint8_t protocol, uint8_t flags, uint8_t feature, uint8_t command)
+struct ata_regs {
+	uint8_t feature, count, lba_low, command;
+};
+
+static void build_ata(uint8_t cdb[16], uint8_t protocol, uint8_t flags, struct ata_regs r)
 {
 	memset(cdb, 0, 16);
 	cdb[0] = ATA_PASS_THROUGH_16;
 	cdb[1] = protocol;
 	cdb[2] = flags;
-	cdb[4] = feature;
-	cdb[6] = flags == FLAGS_READ_SECTORS ? 1 : 0;
-	cdb[10] = command == ATA_SMART ? SMART_LBA_MID : 0;
-	cdb[12] = command == ATA_SMART ? SMART_LBA_HIGH : 0;
-	cdb[14] = command;
+	cdb[4] = r.feature;
+	cdb[6] = r.count;
+	cdb[8] = r.lba_low;
+	cdb[10] = r.command == ATA_SMART ? SMART_LBA_MID : 0;
+	cdb[12] = r.command == ATA_SMART ? SMART_LBA_HIGH : 0;
+	cdb[14] = r.command;
+}
+
+static void build_cdb(uint8_t cdb[16], uint8_t protocol, uint8_t flags, uint8_t feature, uint8_t command)
+{
+	struct ata_regs r = { feature, flags == FLAGS_READ_SECTORS ? 1 : 0, 0, command };
+	build_ata(cdb, protocol, flags, r);
+}
+
+static int run_ata_regs(const struct sys_env *env, const struct sys_ops *ops, const char *dev, struct ata_regs r, uint8_t *buf)
+{
+	uint8_t cdb[16], sense[32] = { 0 };
+	build_ata(cdb, buf ? PROTO_PIO_IN : PROTO_NON_DATA, buf ? FLAGS_READ_SECTORS : 0, r);
+	return ops->ata_command(env, dev, cdb, buf, buf ? 512 : 0, sense, sizeof sense);
 }
 
 static int run_ata(const struct sys_env *env, const struct sys_ops *ops, const char *dev, uint8_t feature,
@@ -145,6 +163,55 @@ static void judge_ata(struct health *h, int failing)
 	snprintf(h->status, sizeof h->status, "%s", status);
 }
 
+/* ---- ATA self-tests ---- */
+
+#define SMART_EXECUTE_OFFLINE 0xd4
+#define SMART_READ_LOG 0xd5
+#define SELF_TEST_LOG 0x06
+#define TEST_STATUS_BYTE 363
+#define TEST_IN_PROGRESS 15
+#define ATA_LOG_ENTRIES 21
+
+/* The status nibble of the self-test status byte and of the log entries. */
+static const char *ata_test_result(unsigned status)
+{
+	static const char *const RESULTS[16] = { "passed", "aborted", "interrupted", "failed", "failed", "failed", "failed",
+						 "failed", "failed", "", "", "", "", "", "", "running" };
+	return RESULTS[status & 15][0] ? RESULTS[status & 15] : "other";
+}
+
+static const char *ata_test_kind(uint8_t subcommand)
+{
+	uint8_t kind = subcommand & 0x7f;
+	return kind == 1 ? "short" : kind == 2 ? "extended" : "other";
+}
+
+static void read_ata_test_state(struct health *h, const uint8_t *data)
+{
+	uint8_t status = data[TEST_STATUS_BYTE];
+	h->test_running = status >> 4 == TEST_IN_PROGRESS;
+	h->test_remaining = h->test_running ? (status & 15) * 10 : 0;
+}
+
+static void read_ata_test_log(const struct sys_env *env, const struct sys_ops *ops, const char *dev, struct health *h)
+{
+	uint8_t log[512];
+	struct ata_regs r = { SMART_READ_LOG, 1, SELF_TEST_LOG, ATA_SMART };
+	if (run_ata_regs(env, ops, dev, r, log))
+		return;
+	int newest = log[508];
+	for (int k = 0; newest >= 1 && newest <= ATA_LOG_ENTRIES && k < ATA_LOG_ENTRIES && h->test_count < TEST_MAX; k++) {
+		int index = (newest - 1 - k + ATA_LOG_ENTRIES) % ATA_LOG_ENTRIES;
+		const uint8_t *e = log + 2 + index * 24;
+		if (!e[0] && !e[1])
+			continue;
+		struct self_test *t = &h->tests[h->test_count++];
+		snprintf(t->kind, sizeof t->kind, "%s", ata_test_kind(e[0]));
+		snprintf(t->result, sizeof t->result, "%s", ata_test_result(e[1] >> 4));
+		t->hours = get_le16(e + 2);
+	}
+}
+
 static const char *read_ata_health(const struct sys_env *env, const struct sys_ops *ops, const char *dev,
 				   struct health *h)
 {
@@ -160,6 +227,8 @@ static const char *read_ata_health(const struct sys_env *env, const struct sys_o
 		int has_thresholds = !run_ata(env, ops, dev, SMART_READ_THRESHOLDS, ATA_SMART, thresholds);
 		read_attributes(h, data, has_thresholds ? thresholds : NULL);
 		apply_ata_counters(h);
+		read_ata_test_state(h, data);
+		read_ata_test_log(env, ops, dev, h);
 	}
 	judge_ata(h, has_smart ? read_return_status(env, ops, dev) : -1);
 	return NULL;
@@ -200,6 +269,37 @@ static void read_nvme_identity(const struct sys_env *env, const struct sys_ops *
 	trim_end(h->firmware);
 }
 
+#define NVME_SELF_TEST_LOG 0x06
+#define NVME_SELF_TEST_BYTES 564
+#define NVME_TEST_ENTRIES 20
+#define NVME_ENTRY_UNUSED 0xf
+
+static const char *nvme_test_result(unsigned code)
+{
+	static const char *const RESULTS[] = { "passed", "aborted", "interrupted", "aborted", "aborted", "failed",
+					       "failed", "failed", "aborted" };
+	return code < sizeof RESULTS / sizeof *RESULTS ? RESULTS[code] : "other";
+}
+
+static void read_nvme_tests(const struct sys_env *env, const struct sys_ops *ops, const char *dev, struct health *h)
+{
+	uint8_t log[NVME_SELF_TEST_BYTES];
+	uint32_t cdw10 = (uint32_t)(NVME_SELF_TEST_BYTES / 4 - 1) << 16 | NVME_SELF_TEST_LOG;
+	if (ops->nvme_admin(env, dev, NVME_GET_LOG_PAGE, NVME_GLOBAL_NSID, cdw10, log, sizeof log))
+		return;
+	h->test_running = (log[0] & 15) != 0;
+	h->test_remaining = h->test_running ? 100 - (log[1] & 0x7f) : 0;
+	for (int i = 0; i < NVME_TEST_ENTRIES && h->test_count < TEST_MAX; i++) {
+		const uint8_t *e = log + 4 + i * 28;
+		if ((e[0] & 15) == NVME_ENTRY_UNUSED)
+			continue;
+		struct self_test *t = &h->tests[h->test_count++];
+		snprintf(t->kind, sizeof t->kind, "%s", ata_test_kind(e[0] >> 4));
+		snprintf(t->result, sizeof t->result, "%s", nvme_test_result(e[0] & 15));
+		t->hours = (long long)get_le64(e + 4);
+	}
+}
+
 static void judge_nvme(struct health *h)
 {
 	int is_low_spare = (h->critical_warning & NVME_WARN_SPARE) || h->available_spare < h->spare_threshold;
@@ -231,6 +331,7 @@ static const char *read_nvme_health(const struct sys_env *env, const struct sys_
 	h->unsafe_shutdowns = (long long)get_le64(log + 144);
 	h->media_errors = (long long)get_le64(log + 160);
 	h->error_entries = (long long)get_le64(log + 176);
+	read_nvme_tests(env, ops, dev, h);
 	judge_nvme(h);
 	return NULL;
 }
@@ -251,4 +352,80 @@ const char *read_health(const struct sys_env *env, const struct sys_ops *ops, co
 	if (!strncmp(disk, "sd", 2))
 		return read_ata_health(env, ops, dev, out);
 	return "not_available";
+}
+
+/* ---- self-tests and power ------------------------------------------------------------- */
+
+#define NVME_DEVICE_SELF_TEST 0x14
+#define ATA_IDLE 0xe3
+#define ATA_SET_FEATURES 0xef
+#define FEATURE_ENABLE_APM 0x05
+#define FEATURE_DISABLE_APM 0x85
+#define APM_OFF 255
+
+static const struct {
+	const char *kind;
+	uint8_t ata, nvme;
+} TEST_KINDS[] = {
+	{ "short", 0x01, 0x1 },
+	{ "extended", 0x02, 0x2 },
+	{ "abort", 0x7f, 0xf },
+};
+
+const char *start_self_test(const struct sys_env *env, const struct sys_ops *ops, const char *disk, const char *kind)
+{
+	char dev[PATH_MAX];
+	int k = -1;
+	for (size_t i = 0; i < sizeof TEST_KINDS / sizeof *TEST_KINDS; i++)
+		k = !strcmp(TEST_KINDS[i].kind, kind) ? (int)i : k;
+	if (k < 0)
+		return "bad_request";
+	snprintf(dev, sizeof dev, "%s/%s", env->dev_dir, disk);
+	if (!strncmp(disk, "nvme", 4))
+		return ops->nvme_admin(env, dev, NVME_DEVICE_SELF_TEST, NVME_GLOBAL_NSID, TEST_KINDS[k].nvme, NULL, 0)
+			       ? "not_available"
+			       : NULL;
+	struct ata_regs r = { SMART_EXECUTE_OFFLINE, 0, TEST_KINDS[k].ata, ATA_SMART };
+	return run_ata_regs(env, ops, dev, r, NULL) ? "not_available" : NULL;
+}
+
+const char *read_power_caps(const struct sys_env *env, const struct sys_ops *ops, const char *disk, struct power_caps *out)
+{
+	uint8_t id[512];
+	char dev[PATH_MAX];
+	*out = (struct power_caps){ 0 };
+	snprintf(dev, sizeof dev, "%s/%s", env->dev_dir, disk);
+	if (strncmp(disk, "sd", 2) || run_ata(env, ops, dev, 0, ATA_IDENTIFY, id))
+		return "not_available";
+	out->has_standby = get_le16(id + 82 * 2) >> 3 & 1;
+	out->has_apm = get_le16(id + 83 * 2) >> 3 & 1;
+	out->apm_level = get_le16(id + 86 * 2) >> 3 & 1 ? get_le16(id + 91 * 2) & 0xff : 0;
+	return out->has_standby || out->has_apm ? NULL : "not_available";
+}
+
+/* IDLE's count: 1..240 in 5 s steps, 241..251 in 30 min steps. */
+static uint8_t encode_standby(int seconds)
+{
+	if (seconds <= 0)
+		return 0;
+	if (seconds <= 240 * 5)
+		return (uint8_t)((seconds + 4) / 5);
+	int halves = (seconds / 60 + 29) / 30;
+	return (uint8_t)(240 + (halves > 11 ? 11 : halves));
+}
+
+const char *apply_power(const struct sys_env *env, const struct sys_ops *ops, const char *disk, int standby, int apm)
+{
+	struct power_caps caps;
+	char dev[PATH_MAX];
+	const char *error = read_power_caps(env, ops, disk, &caps);
+	if (error)
+		return error;
+	snprintf(dev, sizeof dev, "%s/%s", env->dev_dir, disk);
+	struct ata_regs idle = { 0, encode_standby(standby), 0, ATA_IDLE };
+	struct ata_regs set_apm = { apm >= APM_OFF ? FEATURE_DISABLE_APM : FEATURE_ENABLE_APM, (uint8_t)(apm > 0 ? apm : 0), 0,
+				    ATA_SET_FEATURES };
+	int failed = (standby >= 0 && caps.has_standby && run_ata_regs(env, ops, dev, idle, NULL)) ||
+		     (apm > 0 && caps.has_apm && run_ata_regs(env, ops, dev, set_apm, NULL));
+	return failed ? "power_failed" : NULL;
 }

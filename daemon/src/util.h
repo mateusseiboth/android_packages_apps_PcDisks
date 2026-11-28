@@ -32,3 +32,5 @@ size_t encode_utf16(const char *utf8, uint8_t *out, size_t max);
 void decode_utf16(const uint8_t *src, size_t units, char *out, size_t cap);
 /* Number of characters (code points) of a UTF-8 string. */
 size_t count_utf8(const char *s);
+/* Writes text to path.tmp, then renames it over path. */
+int save_text_file(const char *path, const char *text);

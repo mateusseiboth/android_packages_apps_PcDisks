@@ -4,6 +4,7 @@
 #include <fcntl.h>
 #include <limits.h>
 #include <linux/fs.h>
+#include <stddef.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -152,20 +153,59 @@ static void build_fat(const struct sys_env *env, const struct partition_info *p,
 	add_arg(c, dev);
 }
 
+static void build_f2fs(const struct sys_env *env, const struct partition_info *p, const char *dev, const char *label,
+		       struct tool_call *c)
+{
+	(void)p;
+	add_arg(c, env->make_f2fs);
+	add_arg(c, "-f");
+	add_arg(c, "-q");
+	add_label(c, "-l", label);
+	add_arg(c, dev);
+}
+
+static void build_btrfs(const struct sys_env *env, const struct partition_info *p, const char *dev, const char *label,
+			struct tool_call *c)
+{
+	(void)p;
+	add_arg(c, env->mkfs_btrfs);
+	add_arg(c, "-f");
+	add_label(c, "-L", label);
+	add_arg(c, dev);
+}
+
+/* tool: offset of the tool's path in sys_env, to offer a format only when the system has its tool. */
 static const struct {
 	const char *fs;
 	tool_builder build;
+	size_t tool;
 } FORMATS[] = {
-	{ "ext4", build_ext4 },
-	{ "exfat", build_exfat },
-	{ "ntfs", build_ntfs },
-	{ "vfat", build_fat },
+	{ "ext4", build_ext4, offsetof(struct sys_env, mke2fs) },
+	{ "exfat", build_exfat, offsetof(struct sys_env, mkfs_exfat) },
+	{ "ntfs", build_ntfs, offsetof(struct sys_env, mkfs_ntfs) },
+	{ "vfat", build_fat, offsetof(struct sys_env, newfs_msdos) },
+	{ "f2fs", build_f2fs, offsetof(struct sys_env, make_f2fs) },
+	{ "btrfs", build_btrfs, offsetof(struct sys_env, mkfs_btrfs) },
 };
 
-static tool_builder find_format(const char *fs)
+static int has_tool(const struct sys_env *env, size_t tool)
+{
+	return !access(*(const char *const *)((const char *)env + tool), X_OK);
+}
+
+void list_formats(const struct sys_env *env, char *out, size_t cap)
+{
+	size_t n = 0;
+	out[0] = 0;
+	for (size_t i = 0; i < sizeof FORMATS / sizeof *FORMATS; i++)
+		if (has_tool(env, FORMATS[i].tool) && n + strlen(FORMATS[i].fs) + 2 < cap)
+			n += (size_t)snprintf(out + n, cap - n, "%s%s", n ? "," : "", FORMATS[i].fs);
+}
+
+static tool_builder find_format(const struct sys_env *env, const char *fs)
 {
 	for (size_t i = 0; i < sizeof FORMATS / sizeof *FORMATS; i++)
-		if (!strcmp(FORMATS[i].fs, fs))
+		if (!strcmp(FORMATS[i].fs, fs) && has_tool(env, FORMATS[i].tool))
 			return FORMATS[i].build;
 	return NULL;
 }
@@ -218,7 +258,7 @@ const char *format_partition(const struct sys_env *env, const struct sys_ops *op
 			     const struct partition_info *p, const char *fs, const char *label, step_fn step, void *ctx,
 			     char *detail, size_t cap)
 {
-	tool_builder build = find_format(fs);
+	tool_builder build = find_format(env, fs);
 	struct tool_call call = { 0 };
 	char dev[PATH_MAX];
 	const char *bad_label = build ? check_label(fs, label) : NULL;
@@ -241,7 +281,7 @@ const char *format_partition(const struct sys_env *env, const struct sys_ops *op
 	if (ops->run_tool(env, call.argv, detail, cap))
 		return "format_failed";
 	step(ctx, "type");
-	if (p->number && apply_partition_type(env, d, p->number, fs))
+	if (p->number > 0 && apply_partition_type(env, d, p->number, fs))
 		return "table_failed";
 	return NULL;
 }

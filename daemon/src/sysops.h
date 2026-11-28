@@ -20,10 +20,21 @@ struct sys_env {
 	const char *mkfs_ntfs;
 	const char *newfs_msdos;
 	const char *context; /* SELinux context= mount option for our mounts; empty for none */
+	const char *make_f2fs;
+	const char *resize2fs;
+	const char *resize_f2fs;
+	const char *e2fsck;
+	const char *fsck_f2fs;
+	const char *fsck_exfat;
+	const char *fsck_ntfs;
+	const char *fsck_msdos;
+	const char *mkfs_btrfs;  /* not in the build: formats offer btrfs only when it exists */
+	const char *config_dir;  /* /data/misc/pcdisks: mount options and power settings */
+	const char *dm_control;  /* /dev/device-mapper */
 };
 
 /* What the kernel is told after a partition table changes. */
-enum part_change { PART_ADDED, PART_REMOVED };
+enum part_change { PART_ADDED, PART_REMOVED, PART_RESIZED };
 
 struct sys_ops {
 	int (*mount)(const struct sys_env *env, const char *dev, const char *dir, const char *fs, unsigned long flags,
@@ -48,6 +59,16 @@ struct sys_ops {
 	int (*nvme_admin)(const struct sys_env *env, const char *dev, uint8_t opcode, uint32_t nsid, uint32_t cdw10,
 			  void *buf, uint32_t len);
 	int (*fill_random)(const struct sys_env *env, void *buf, size_t len);
+	/* Loop devices Disks attaches carry "pcdisks:<name>" as their file name (LOOP_GET_STATUS64). */
+	int (*read_loop_name)(const struct sys_env *env, const char *loop_name, char *out, size_t cap);
+	int (*attach_loop)(const struct sys_env *env, int fd, int read_only, const char *tag, char *out, size_t cap);
+	int (*detach_loop)(const struct sys_env *env, const char *loop_name);
+	/* CDROMEJECT */
+	int (*eject_media)(const struct sys_env *env, const char *disk);
+	/* A dm-crypt mapping named name over dev (major:minor) from offset sectors on, sectors long. */
+	int (*create_crypt)(const struct sys_env *env, const char *name, const char *cipher, const uint8_t *key,
+			    size_t key_len, const char *dev, uint64_t offset, uint64_t sectors);
+	int (*remove_mapping)(const struct sys_env *env, const char *name);
 };
 
 const struct sys_env *linux_sys_env(void);

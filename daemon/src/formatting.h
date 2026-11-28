@@ -10,6 +10,8 @@
 
 typedef void (*step_fn)(void *ctx, const char *step);
 
+/* The file systems this system can format ("ext4,exfat,..."), by the tools it has. */
+void list_formats(const struct sys_env *env, char *out, size_t cap);
 /* NULL when the label suits fs, else an error code (label_too_long, label_invalid). */
 const char *check_label(const char *fs, const char *label);
 /* detail gets the tool's last output on a failure. */

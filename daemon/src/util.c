@@ -210,3 +210,15 @@ size_t count_utf8(const char *s)
 		n += ((unsigned char)*s & 0xc0) != 0x80;
 	return n;
 }
+
+int save_text_file(const char *path, const char *text)
+{
+	char tmp[PATH_MAX];
+	snprintf(tmp, sizeof tmp, "%s.tmp", path);
+	int fd = open(tmp, O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0600);
+	if (fd < 0)
+		return -1;
+	int failed = write_all(fd, text, strlen(text)) || fsync(fd);
+	failed = close(fd) || failed;
+	return failed || rename(tmp, path) ? -1 : 0;
+}

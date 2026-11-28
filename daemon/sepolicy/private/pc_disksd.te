@@ -7,6 +7,8 @@ type pc_disksd_socket, file_type, coredomain_socket, mlstrustedobject;
 # Where the person's partitions are mounted, and the label given to the files on them (context= mount option).
 type pc_disks_mnt_file, file_type;
 type pc_disks_media_file, file_type;
+# Mount options and power settings kept across starts.
+type pc_disks_data_file, file_type, data_file_type, core_data_file_type;
 init_daemon_domain(pc_disksd)
 permissive pc_disksd;
 
@@ -17,5 +19,12 @@ permissive pc_disksd;
 #   cap_sys_admin and cap_sys_rawio, unshare(CLONE_NEWUSER) and open_tree/mount_setattr/move_mount for the
 #   id-mapped mounts, reading /data/system/packages.list (packages_list_file), and running mke2fs, tune2fs,
 #   mkfs.exfat, mkfs.ntfs and newfs_msdos (each would need a domain transition or execute_no_trans).
+#   Round 2: the device-mapper control node and dm_device (dm-crypt for LUKS), /dev/loop-control and loop_device
+#   (LOOP_CONFIGURE with a file descriptor Disks passes, which may be a FUSE or media_rw file of the person),
+#   using fds received from system_app (fd use), CDROMEJECT on the optical drives' block devices, writing
+#   sysfs "delete" and USB "remove" (power off), BTRFS_IOC_RESIZE and FS_IOC_SETFSLABEL on private mounts,
+#   cap_chown and cap_fowner (take ownership), O_DIRECT reads and writes for the benchmark, reading and writing
+#   pc_disks_data_file, and running resize2fs, e2fsck, make_f2fs, resize.f2fs, fsck.f2fs, fsck.exfat,
+#   fsck.ntfs and fsck_msdos.
 #   Files (a platform_app of user 10) then needs to read and write pc_disks_mnt_file and pc_disks_media_file,
 #   which also need mlstrustedobject (the files carry no MLS categories).

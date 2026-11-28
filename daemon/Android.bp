@@ -13,5 +13,7 @@ cc_binary {
         "-Wextra",
         "-Werror",
     ],
+    // BoringSSL: PBKDF2, the hashes and AES for LUKS (src/luks.c).
+    shared_libs: ["libcrypto"],
     init_rc: ["pc-disksd.rc"],
 }

@@ -76,6 +76,7 @@ static const struct {
 } TYPES[] = {
 	{ "ext4", GUID_LINUX, 0x83 },	{ "f2fs", GUID_LINUX, 0x83 },	 { "btrfs", GUID_LINUX, 0x83 },
 	{ "vfat", GUID_MS_DATA, 0x0c }, { "exfat", GUID_MS_DATA, 0x07 }, { "ntfs", GUID_MS_DATA, 0x07 },
+	{ "luks", "CA7D7CCB-63ED-4C53-861C-1742536059CC", 0x83 },
 };
 
 const char *find_gpt_type(const char *fs)
@@ -132,6 +133,7 @@ static void read_gpt_entry(struct part_table *t, int slot)
 	memcpy(p->unique, e + 16, 16);
 	p->start = get_le64(e + 32);
 	p->size = get_le64(e + 40) >= p->start ? get_le64(e + 40) - p->start + 1 : 0;
+	p->attrs = get_le64(e + 48);
 	decode_utf16(e + 56, GPT_NAME_UNITS, p->name, sizeof p->name);
 }
 
@@ -161,14 +163,13 @@ static int read_gpt(int fd, struct part_table *t)
 
 static int is_extended_type(uint8_t type) { return type == 0x05 || type == 0x0f || type == 0x85; }
 
-static void add_mbr_entry(struct part_table *t, int number, int slot, uint8_t type, uint64_t start, uint64_t size,
-			  int is_logical)
+static void add_mbr_entry(struct part_table *t, int number, int slot, const uint8_t *e, uint64_t start, int is_logical)
 {
 	if (t->count >= PART_MAX)
 		return;
-	t->entries[t->count++] = (struct part_entry){ .number = number, .slot = slot, .mbr_type = type, .start = start,
-						      .size = size, .is_logical = is_logical,
-						      .is_extended = is_extended_type(type) };
+	t->entries[t->count++] = (struct part_entry){ .number = number, .slot = slot, .mbr_type = e[4], .start = start,
+						      .size = get_le32(e + 12), .is_logical = is_logical,
+						      .is_boot = e[0] == 0x80, .is_extended = is_extended_type(e[4]) };
 }
 
 /* Logical partitions: a chain of extended boot records, each pointing at the next (relative to the container). */
@@ -181,7 +182,7 @@ static void read_logical(int fd, struct part_table *t, uint64_t container)
 			return;
 		const uint8_t *first = ebr + MBR_ENTRIES, *next = first + 16;
 		if (first[4])
-			add_mbr_entry(t, number, -1, first[4], at + get_le32(first + 8), get_le32(first + 12), 1);
+			add_mbr_entry(t, number, -1, first, at + get_le32(first + 8), 1);
 		if (!is_extended_type(next[4]) || !get_le32(next + 8))
 			return;
 		at = container + get_le32(next + 8);
@@ -208,7 +209,7 @@ static void read_mbr(int fd, struct part_table *t)
 		const uint8_t *e = t->mbr + MBR_ENTRIES + i * 16;
 		if (!e[4])
 			continue;
-		add_mbr_entry(t, i + 1, i, e[4], get_le32(e + 8), get_le32(e + 12), 0);
+		add_mbr_entry(t, i + 1, i, e, get_le32(e + 8), 0);
 		if (is_extended_type(e[4]))
 			read_logical(fd, t, get_le32(e + 8));
 	}
@@ -407,6 +408,69 @@ int change_type(struct part_table *t, int number, const char *fs)
 	if (t->kind == TABLE_GPT)
 		return parse_guid(find_gpt_type(fs), t->raw + (size_t)p->slot * t->entry_size);
 	t->mbr[MBR_ENTRIES + p->slot * 16 + 4] = find_mbr_type(fs);
+	return 0;
+}
+
+static uint8_t *find_raw(struct part_table *t, const struct part_entry *p)
+{
+	return t->kind == TABLE_GPT ? t->raw + (size_t)p->slot * t->entry_size : t->mbr + MBR_ENTRIES + p->slot * 16;
+}
+
+static int edit_gpt(uint8_t *e, const struct entry_edit *edit)
+{
+	if (edit->type && parse_guid(edit->type, e))
+		return -1;
+	if (edit->name) {
+		memset(e + 56, 0, GPT_NAME_UNITS * 2);
+		encode_utf16(edit->name, e + 56, GPT_NAME_UNITS);
+	}
+	if (edit->attrs >= 0)
+		put_le64(e + 48, (uint64_t)edit->attrs);
+	return 0;
+}
+
+static int edit_mbr(uint8_t *e, const struct entry_edit *edit)
+{
+	unsigned type = 0;
+	if (edit->type && (sscanf(edit->type, "0x%x", &type) != 1 || !type || type > 0xff || is_extended_type((uint8_t)type)))
+		return -1;
+	e[4] = edit->type ? (uint8_t)type : e[4];
+	e[0] = edit->is_boot < 0 ? e[0] : edit->is_boot ? 0x80 : 0x00;
+	return 0;
+}
+
+int edit_partition(struct part_table *t, int number, const struct entry_edit *edit)
+{
+	const struct part_entry *p = find_entry(t, number);
+	if (!p || p->is_logical || p->is_extended)
+		return -1;
+	return t->kind == TABLE_GPT ? edit_gpt(find_raw(t, p), edit) : edit_mbr(find_raw(t, p), edit);
+}
+
+uint64_t find_max_size(const struct part_table *t, int number)
+{
+	const struct part_entry *p = find_entry(t, number);
+	if (!p || p->is_logical)
+		return 0;
+	uint64_t limit = t->last_usable + 1;
+	for (int i = 0; i < t->count; i++) {
+		const struct part_entry *o = &t->entries[i];
+		if (o != p && !o->is_logical && o->start > p->start && o->start < limit)
+			limit = o->start;
+	}
+	return limit - p->start;
+}
+
+int resize_partition(struct part_table *t, int number, uint64_t size)
+{
+	const struct part_entry *p = find_entry(t, number);
+	if (!p || p->is_logical || p->is_extended || !size || size > find_max_size(t, number))
+		return -1;
+	uint8_t *e = find_raw(t, p);
+	if (t->kind == TABLE_GPT)
+		put_le64(e + 40, p->start + size - 1);
+	else
+		put_le32(e + 12, (uint32_t)size);
 	return 0;
 }
 
