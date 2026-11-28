@@ -1,0 +1,344 @@
+package org.lineageos.pcdisks.ui
+
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Warning
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.RadioButton
+import androidx.compose.material3.Slider
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.unit.dp
+import java.util.Locale
+import org.lineageos.pcdisks.DisksDialog
+import org.lineageos.pcdisks.DisksViewModel
+import org.lineageos.pcdisks.R
+import org.lineageos.pcdisks.errorText
+import org.lineageos.pcdisks.core.Disk
+import org.lineageos.pcdisks.core.DisksCommand
+import org.lineageos.pcdisks.core.FormatKind
+import org.lineageos.pcdisks.core.FreeSpace
+import org.lineageos.pcdisks.core.LabelRules
+import org.lineageos.pcdisks.core.Partition
+import org.lineageos.pcdisks.core.Shortcuts
+import org.lineageos.pcdisks.core.Sizes
+import org.lineageos.pcdisks.core.TableKind
+import org.lineageos.pcdisks.core.Warning
+import org.lineageos.pcdisks.core.Warnings
+
+/** Every dialog of the window, by kind. */
+private val DIALOGS: Map<Class<out DisksDialog>, @Composable (DisksViewModel, DisksDialog) -> Unit> = mapOf(
+    DisksDialog.Format::class.java to { vm, d -> FormatDialog(vm, (d as DisksDialog.Format).partition) },
+    DisksDialog.Label::class.java to { vm, d -> LabelDialog(vm, (d as DisksDialog.Label).partition) },
+    DisksDialog.Create::class.java to { vm, d -> CreateDialog(vm, (d as DisksDialog.Create).free) },
+    DisksDialog.NewTable::class.java to { vm, d -> NewTableDialog(vm, (d as DisksDialog.NewTable).disk) },
+    DisksDialog.ConfirmDelete::class.java to { vm, d -> ConfirmDeleteDialog(vm, (d as DisksDialog.ConfirmDelete).partition) },
+    DisksDialog.Shortcuts::class.java to { vm, _ -> ShortcutsDialog(vm) },
+)
+
+@Composable
+fun DisksDialogs(vm: DisksViewModel) {
+    val dialog = vm.dialog ?: return
+    DIALOGS.getValue(dialog.javaClass)(vm, dialog)
+}
+
+// Pieces.
+
+@Composable
+private fun DangerConfirm(text: Int, enabled: Boolean = true, onClick: () -> Unit) {
+    Button(
+        onClick = onClick, enabled = enabled,
+        colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error, contentColor = MaterialTheme.colorScheme.onError),
+    ) { Text(stringResource(text)) }
+}
+
+@Composable
+private fun CancelButton(vm: DisksViewModel) {
+    TextButton(onClick = { vm.dialog = null }) { Text(stringResource(R.string.action_cancel)) }
+}
+
+/** The red box that says what will be erased. */
+@Composable
+private fun EraseWarning(text: String, warnings: List<Warning>) {
+    Surface(shape = RoundedCornerShape(12.dp), color = MaterialTheme.colorScheme.errorContainer, modifier = Modifier.fillMaxWidth()) {
+        Row(Modifier.padding(14.dp)) {
+            Icon(Icons.Filled.Warning, contentDescription = null, tint = MaterialTheme.colorScheme.onErrorContainer, modifier = Modifier.size(22.dp))
+            Spacer(Modifier.width(12.dp))
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Text(text, color = MaterialTheme.colorScheme.onErrorContainer, style = MaterialTheme.typography.bodyMedium)
+                warnings.forEach {
+                    Text(stringResource(WARNING_TEXTS.getValue(it)), color = MaterialTheme.colorScheme.onErrorContainer, style = MaterialTheme.typography.bodySmall)
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun FormatChoices(selected: FormatKind, onSelect: (FormatKind) -> Unit) {
+    Column {
+        FormatKind.entries.forEach { kind ->
+            Row(
+                Modifier.fillMaxWidth().clickable { onSelect(kind) }.padding(vertical = 2.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                RadioButton(selected = kind == selected, onClick = { onSelect(kind) })
+                Column {
+                    Text(stringResource(FORMAT_NAMES.getValue(kind)), style = MaterialTheme.typography.bodyLarge)
+                    Text(stringResource(FORMAT_HINTS.getValue(kind)), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun LabelField(fs: String, label: String, onChange: (String) -> Unit, onSubmit: () -> Unit, focus: FocusRequester? = null) {
+    val error = LabelRules.check(fs, label)
+    OutlinedTextField(
+        value = label,
+        onValueChange = onChange,
+        label = { Text(stringResource(R.string.field_label)) },
+        singleLine = true,
+        isError = error != null,
+        supportingText = {
+            Text(error?.let { stringResource(errorText(it)) } ?: stringResource(R.string.field_label_hint, LabelRules.maxLength(fs)))
+        },
+        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
+        keyboardActions = KeyboardActions(onDone = { if (error == null) onSubmit() }),
+        modifier = Modifier.fillMaxWidth().let { m -> focus?.let { m.focusRequester(it) } ?: m },
+    )
+}
+
+/** USB sticks and memory cards are best as exFAT; internal disks as ext4. */
+private fun defaultFormat(disk: Disk?, p: Partition?): FormatKind =
+    FormatKind.fromWire(p?.fs) ?: FormatKind.EXFAT.takeIf { disk?.isRemovable == true } ?: FormatKind.EXT4
+
+// Format.
+
+@Composable
+private fun FormatDialog(vm: DisksViewModel, p: Partition) {
+    val context = LocalContext.current
+    val locale = currentLocale()
+    val disk = vm.diskOf(p) ?: return
+    var kind by remember { mutableStateOf(defaultFormat(disk, p)) }
+    var label by remember { mutableStateOf(p.label) }
+    val isValid = LabelRules.check(kind.wire, label) == null
+    val submit = { if (isValid) vm.format(p, kind, label) }
+    AlertDialog(
+        onDismissRequest = { vm.dialog = null },
+        title = { Text(stringResource(R.string.format_title, partitionTitle(context, p))) },
+        text = {
+            Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                EraseWarning(
+                    stringResource(R.string.format_warning, partitionFullName(context, p, locale), diskFullName(context, disk)),
+                    Warnings.forPartition(p, disk),
+                )
+                FormatChoices(kind) { kind = it }
+                LabelField(kind.wire, label, { label = it }, submit)
+            }
+        },
+        confirmButton = { DangerConfirm(R.string.action_format, isValid) { submit() } },
+        dismissButton = { CancelButton(vm) },
+    )
+}
+
+// Label.
+
+@Composable
+private fun LabelDialog(vm: DisksViewModel, p: Partition) {
+    val context = LocalContext.current
+    var label by remember { mutableStateOf(p.label) }
+    val focus = remember { FocusRequester() }
+    val isValid = LabelRules.check(p.fs, label) == null
+    val submit = { if (isValid) vm.setLabel(p, label) }
+    LaunchedEffect(Unit) { runCatching { focus.requestFocus() } }
+    AlertDialog(
+        onDismissRequest = { vm.dialog = null },
+        title = { Text(stringResource(R.string.label_title)) },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                Text(stringResource(R.string.label_text, partitionFullName(context, p, currentLocale())), style = MaterialTheme.typography.bodyMedium)
+                LabelField(p.fs, label, { label = it }, submit, focus)
+            }
+        },
+        confirmButton = { Button(onClick = { submit() }, enabled = isValid) { Text(stringResource(R.string.action_save)) } },
+        dismissButton = { CancelButton(vm) },
+    )
+}
+
+// Create.
+
+private val SIZE_UNITS: List<Pair<Int, Long>> = listOf(R.string.unit_mb to 1_000_000L, R.string.unit_gb to 1_000_000_000L)
+
+private fun formatAmount(bytes: Long, unit: Long): String = String.format(Locale.ROOT, "%.1f", bytes.toDouble() / unit).removeSuffix(".0")
+
+@Composable
+private fun CreateDialog(vm: DisksViewModel, free: FreeSpace) {
+    val context = LocalContext.current
+    val disk = vm.snapshot.disk(free.disk) ?: return
+    var unit by remember { mutableStateOf(SIZE_UNITS.last().second) }
+    var amount by remember { mutableStateOf(formatAmount(free.size, unit)) }
+    var kind by remember { mutableStateOf(defaultFormat(disk, null)) }
+    var label by remember { mutableStateOf("") }
+    val wanted = Sizes.parse(amount, unit)
+    val size = wanted?.let { Sizes.fitPartition(it, free) }
+    val isSizeValid = wanted != null && size != null && size >= Sizes.MIB && wanted <= free.size + unit
+    val isValid = isSizeValid && LabelRules.check(kind.wire, label) == null
+    val submit = { if (isValid) size?.let { vm.create(free, it, kind, label) } }
+    AlertDialog(
+        onDismissRequest = { vm.dialog = null },
+        title = { Text(stringResource(R.string.create_title)) },
+        text = {
+            Column(Modifier.verticalScroll(rememberScrollState()).widthIn(min = 420.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                Text(stringResource(R.string.create_text, sizeText(free.size), diskFullName(context, disk)), style = MaterialTheme.typography.bodyMedium)
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    OutlinedTextField(
+                        value = amount, onValueChange = { amount = it }, singleLine = true,
+                        label = { Text(stringResource(R.string.field_size)) }, isError = !isSizeValid,
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                        modifier = Modifier.weight(1f),
+                    )
+                    Spacer(Modifier.width(8.dp))
+                    SIZE_UNITS.forEach { (name, bytes) ->
+                        FilterChip(selected = unit == bytes, onClick = {
+                            amount = formatAmount(Sizes.parse(amount, unit) ?: free.size, bytes)
+                            unit = bytes
+                        }, label = { Text(stringResource(name)) }, modifier = Modifier.padding(start = 4.dp))
+                    }
+                }
+                Slider(
+                    value = ((size ?: 0L).toFloat() / free.size).coerceIn(0f, 1f),
+                    onValueChange = { amount = formatAmount((it * free.size).toLong(), unit) },
+                )
+                FormatChoices(kind) { kind = it }
+                LabelField(kind.wire, label, { label = it }, submit)
+            }
+        },
+        confirmButton = { Button(onClick = { submit() }, enabled = isValid) { Text(stringResource(R.string.action_create_short)) } },
+        dismissButton = { CancelButton(vm) },
+    )
+}
+
+// New table.
+
+/** MBR addresses at most 2^32 blocks. */
+private fun fitsMbr(disk: Disk): Boolean = disk.size / maxOf(disk.blockSize, 512) < (1L shl 32)
+
+private val TABLE_HINTS: Map<TableKind, Int> = mapOf(TableKind.GPT to R.string.table_hint_gpt, TableKind.MBR to R.string.table_hint_mbr)
+
+@Composable
+private fun NewTableDialog(vm: DisksViewModel, name: String) {
+    val context = LocalContext.current
+    val disk = vm.snapshot.disk(name) ?: return
+    var kind by remember { mutableStateOf(TableKind.GPT) }
+    AlertDialog(
+        onDismissRequest = { vm.dialog = null },
+        title = { Text(stringResource(R.string.table_title)) },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                EraseWarning(stringResource(R.string.table_warning, diskFullName(context, disk)), Warnings.forDisk(disk, vm.snapshot))
+                TABLE_HINTS.forEach { (table, hint) ->
+                    val enabled = table != TableKind.MBR || fitsMbr(disk)
+                    Row(Modifier.fillMaxWidth().clickable(enabled = enabled) { kind = table }, verticalAlignment = Alignment.CenterVertically) {
+                        RadioButton(selected = kind == table, onClick = { kind = table }, enabled = enabled)
+                        Column {
+                            Text(stringResource(TABLE_NAMES.getValue(table)), style = MaterialTheme.typography.bodyLarge)
+                            Text(stringResource(hint), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = { DangerConfirm(R.string.action_erase_disk) { vm.createTable(name, kind) } },
+        dismissButton = { CancelButton(vm) },
+    )
+}
+
+// Delete.
+
+@Composable
+private fun ConfirmDeleteDialog(vm: DisksViewModel, p: Partition) {
+    val context = LocalContext.current
+    val disk = vm.diskOf(p) ?: return
+    AlertDialog(
+        onDismissRequest = { vm.dialog = null },
+        title = { Text(stringResource(R.string.delete_title)) },
+        text = {
+            EraseWarning(
+                stringResource(R.string.delete_warning, partitionFullName(context, p, currentLocale()), diskFullName(context, disk)),
+                Warnings.forPartition(p, disk),
+            )
+        },
+        confirmButton = { DangerConfirm(R.string.action_delete) { vm.delete(p) } },
+        dismissButton = { CancelButton(vm) },
+    )
+}
+
+// Shortcuts.
+
+private val COMMAND_NAMES: Map<DisksCommand, Int> = mapOf(
+    DisksCommand.REFRESH to R.string.action_refresh, DisksCommand.OPEN to R.string.action_open,
+    DisksCommand.MOUNT to R.string.action_mount, DisksCommand.UNMOUNT to R.string.action_unmount,
+    DisksCommand.FORMAT to R.string.action_format, DisksCommand.LABEL to R.string.action_label,
+    DisksCommand.DELETE to R.string.action_delete, DisksCommand.CREATE to R.string.action_create,
+    DisksCommand.NEW_TABLE to R.string.action_new_table, DisksCommand.NEXT_SEGMENT to R.string.shortcut_next_segment,
+    DisksCommand.PREVIOUS_SEGMENT to R.string.shortcut_previous_segment, DisksCommand.NEXT_DISK to R.string.shortcut_next_disk,
+    DisksCommand.PREVIOUS_DISK to R.string.shortcut_previous_disk, DisksCommand.SHOW_PARTITIONS to R.string.pane_partitions,
+    DisksCommand.SHOW_HEALTH to R.string.pane_health, DisksCommand.SHORTCUTS to R.string.action_shortcuts,
+)
+
+@Composable
+private fun ShortcutsDialog(vm: DisksViewModel) {
+    AlertDialog(
+        onDismissRequest = { vm.dialog = null },
+        title = { Text(stringResource(R.string.action_shortcuts)) },
+        text = {
+            Column(Modifier.heightIn(max = 480.dp).verticalScroll(rememberScrollState())) {
+                COMMAND_NAMES.forEach { (command, name) ->
+                    Row(Modifier.fillMaxWidth().padding(vertical = 6.dp)) {
+                        Text(stringResource(name), modifier = Modifier.weight(1f))
+                        Text(Shortcuts.keysOf(command).orEmpty(), color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                }
+            }
+        },
+        confirmButton = { TextButton(onClick = { vm.dialog = null }) { Text(stringResource(R.string.action_close)) } },
+    )
+}

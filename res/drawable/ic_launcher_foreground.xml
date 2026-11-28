@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- A disk drive seen from the front: its body, a light and a bar split into partitions. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <path
+        android:fillColor="@color/icon_foreground"
+        android:pathData="M34,38h40a6,6 0,0 1,6 6v20a6,6 0,0 1,-6 6H34a6,6 0,0 1,-6 -6V44a6,6 0,0 1,6 -6z" />
+    <path
+        android:fillColor="@color/icon_background"
+        android:pathData="M35,58h14v5H35zM51,58h10v5H51zM63,58h4v5h-4z" />
+    <path
+        android:fillColor="@color/icon_background"
+        android:pathData="M70,47m-3,0a3,3 0,1 1,6 0a3,3 0,1 1,-6 0" />
+</vector>

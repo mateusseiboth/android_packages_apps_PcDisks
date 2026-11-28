@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Privileged permissions of Disks (PcDisks, system_ext priv-app, android.uid.system). -->
+<permissions>
+    <privapp-permissions package="org.lineageos.pcdisks">
+        <permission name="android.permission.MOUNT_UNMOUNT_FILESYSTEMS" />
+        <permission name="android.permission.MOUNT_FORMAT_FILESYSTEMS" />
+    </privapp-permissions>
+</permissions>

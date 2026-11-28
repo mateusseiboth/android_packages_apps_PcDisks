@@ -1,0 +1,50 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Disks: disks and partitions of LineageOS for PCs. Runs as the system user: pc-disksd trusts the
+     system uid, and vold's volumes are mounted and unmounted through StorageManager. -->
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    package="org.lineageos.pcdisks"
+    android:sharedUserId="android.uid.system">
+
+    <!-- Mount and unmount vold's volumes (USB sticks, memory cards). -->
+    <uses-permission android:name="android.permission.MOUNT_UNMOUNT_FILESYSTEMS" />
+    <uses-permission android:name="android.permission.MOUNT_FORMAT_FILESYSTEMS" />
+
+    <!-- "Open in Files" starts Files' main activity. -->
+    <queries>
+        <package android:name="org.lineageos.pcfiles" />
+    </queries>
+
+    <application
+        android:label="@string/app_name"
+        android:icon="@mipmap/ic_launcher"
+        android:supportsRtl="true"
+        android:allowBackup="false"
+        android:theme="@style/Theme.PcDisks">
+        <activity
+            android:name=".MainActivity"
+            android:exported="true"
+            android:launchMode="singleTask"
+            android:windowSoftInputMode="adjustResize"
+            android:configChanges="density|fontScale|keyboard|keyboardHidden|layoutDirection|locale|navigation|orientation|screenLayout|screenSize|smallestScreenSize|uiMode">
+            <layout
+                android:defaultWidth="1040dp"
+                android:defaultHeight="720dp"
+                android:minWidth="640dp"
+                android:minHeight="420dp" />
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity>
+
+        <!-- Files' eject button on a partition Disks mounted (org.lineageos.pcfiles). -->
+        <receiver
+            android:name=".UnmountReceiver"
+            android:exported="true"
+            android:permission="android.permission.MOUNT_UNMOUNT_FILESYSTEMS">
+            <intent-filter>
+                <action android:name="org.lineageos.pcdisks.action.UNMOUNT" />
+            </intent-filter>
+        </receiver>
+    </application>
+</manifest>
