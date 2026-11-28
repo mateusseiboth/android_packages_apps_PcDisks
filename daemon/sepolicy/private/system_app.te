@@ -1,0 +1,4 @@
+# Disks runs as android.uid.system: it starts pc-disksd and talks to its socket.
+system_internal_prop(ctl_pc_disksd_prop)
+set_prop(system_app, ctl_pc_disksd_prop)
+unix_socket_connect(system_app, pc_disksd, pc_disksd)

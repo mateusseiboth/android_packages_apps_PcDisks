@@ -1,0 +1,4 @@
+build/
+daemon/build/
+__pycache__/
+*.o

@@ -1,0 +1,10 @@
+# pc-disksd: started by Disks (ctl.start) when it opens; stays up so later connections are quick.
+on post-fs
+    mkdir /mnt/pcdisks 0755 root system
+
+service pc_disksd /system_ext/bin/pc-disksd
+    user root
+    group root system
+    # Any user's system app connects (HSUM: user 10's gid is not system); pc-disksd checks the uid.
+    socket pc_disksd stream 0666 root system
+    disabled

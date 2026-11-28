@@ -1,0 +1,21 @@
+# pc-disksd: lists disks, mounts partitions under /mnt/pcdisks, formats them, edits partition tables and
+# reads SMART. The domain is permissive (the whole device is permissive for now), so it needs no allow
+# rules yet.
+type pc_disksd, domain, coredomain;
+type pc_disksd_exec, system_file_type, exec_type, file_type;
+type pc_disksd_socket, file_type, coredomain_socket, mlstrustedobject;
+# Where the person's partitions are mounted, and the label given to the files on them (context= mount option).
+type pc_disks_mnt_file, file_type;
+type pc_disks_media_file, file_type;
+init_daemon_domain(pc_disksd)
+permissive pc_disksd;
+
+# TODO enforcing. What the service does that AOSP's neverallows forbid to a coredomain or that needs new rules:
+#   raw open/read/write and ioctls (BLKPG, BLKRRPART, SG_IO, NVME_IOCTL_ADMIN_CMD) on block_device and the
+#   disks' own block device types (domain.te: block_device), mounting ext4/f2fs/btrfs/vfat/exfat/ntfs3 on
+#   pc_disks_mnt_file (mount on labeled file systems), relabelfrom/relabelto for context= mounts,
+#   cap_sys_admin and cap_sys_rawio, unshare(CLONE_NEWUSER) and open_tree/mount_setattr/move_mount for the
+#   id-mapped mounts, reading /data/system/packages.list (packages_list_file), and running mke2fs, tune2fs,
+#   mkfs.exfat, mkfs.ntfs and newfs_msdos (each would need a domain transition or execute_no_trans).
+#   Files (a platform_app of user 10) then needs to read and write pc_disks_mnt_file and pc_disks_media_file,
+#   which also need mlstrustedobject (the files carry no MLS categories).

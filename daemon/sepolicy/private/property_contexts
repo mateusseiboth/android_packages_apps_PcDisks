@@ -1,0 +1,2 @@
+ctl.start$pc_disksd    u:object_r:ctl_pc_disksd_prop:s0
+ctl.stop$pc_disksd     u:object_r:ctl_pc_disksd_prop:s0
