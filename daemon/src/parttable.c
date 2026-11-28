@@ -248,9 +248,17 @@ static int compare_entries(const void *a, const void *b)
 	return x->start < y->start ? -1 : x->start > y->start;
 }
 
+/* A disk without a partition table has no sector size: align to single sectors there. */
+static uint64_t align_sectors(const struct part_table *t)
+{
+	if (!t->lbs || ALIGN_BYTES < t->lbs)
+		return 1;
+	return ALIGN_BYTES / t->lbs;
+}
+
 static int add_gap(const struct part_table *t, uint64_t from, uint64_t to, struct gap *out, int count, int max)
 {
-	uint64_t align = ALIGN_BYTES / t->lbs ? ALIGN_BYTES / t->lbs : 1;
+	uint64_t align = align_sectors(t);
 	uint64_t start = (from + align - 1) / align * align;
 	uint64_t end = (to + 1) / align * align; /* exclusive */
 	if (count >= max || end <= start || end - start < MIN_GAP_ALIGNS * align)
@@ -285,7 +293,7 @@ int find_gaps(const struct part_table *t, struct gap *out, int max)
 int find_logical_gaps(const struct part_table *t, struct gap *out, int count, int max)
 {
 	const struct part_entry *logical[PART_MAX];
-	uint64_t align = ALIGN_BYTES / t->lbs ? ALIGN_BYTES / t->lbs : 1;
+	uint64_t align = align_sectors(t);
 	for (int i = 0; i < t->count; i++) {
 		const struct part_entry *ext = &t->entries[i];
 		if (!ext->is_extended || ext->is_logical)
