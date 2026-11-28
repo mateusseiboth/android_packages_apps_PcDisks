@@ -6,6 +6,9 @@ and disk health (SMART and NVMe). Kotlin + Jetpack Compose + Material 3 (wallpap
 `org.lineageos.pcdisks`, a privileged platform-signed app in `system_ext` running as `android.uid.system`.
 The privileged work is done by its own root service, `pc-disksd`.
 
+![Disks with an NVMe disk: its partitions as a map, with the free space.](docs/screenshots/01-disks.png)
+![An MBR disk: the extended partition holds the logical one and its free space.](docs/screenshots/02-disks-mbr.png)
+
 | Part | Where | What |
 |---|---|---|
 | `PcDisks` | `src/`, `res/`, `etc/` | the Compose app (`android_app`, `platform_apis`, `certificate: "platform"`, `privileged`) |
