@@ -14,12 +14,10 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Keyboard
 import androidx.compose.material.icons.filled.MonitorHeart
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Storage
-import androidx.compose.material.icons.filled.TableChart
 import androidx.compose.material.icons.filled.ViewWeek
 import androidx.compose.material.icons.filled.WifiTetheringError
 import androidx.compose.material3.CircularProgressIndicator
@@ -35,6 +33,7 @@ import androidx.compose.material3.PlainTooltip
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.TooltipAnchorPosition
 import androidx.compose.material3.TooltipBox
 import androidx.compose.material3.TooltipDefaults
@@ -59,13 +58,11 @@ import androidx.compose.ui.input.key.type
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
-import org.lineageos.pcdisks.DisksDialog
 import org.lineageos.pcdisks.DisksViewModel
 import org.lineageos.pcdisks.LoadState
 import org.lineageos.pcdisks.Pane
 import org.lineageos.pcdisks.R
 import org.lineageos.pcdisks.core.Disk
-import org.lineageos.pcdisks.core.DiskAction
 import org.lineageos.pcdisks.core.DisksCommand
 import org.lineageos.pcdisks.core.Shortcuts
 
@@ -151,28 +148,18 @@ private fun HeaderBar(vm: DisksViewModel, disk: Disk?) {
         }
         Spacer(Modifier.weight(1f))
         ToolButton(Icons.Filled.Refresh, R.string.action_refresh) { vm.run(DisksCommand.REFRESH) }
-        disk?.let { d ->
-            ToolButton(Icons.Filled.TableChart, R.string.action_new_table, enabled = vm.isAllowed(DiskAction.NEW_TABLE, d)) {
-                vm.requestNewTable(d.name)
-            }
-        }
-        MainMenu(vm, disk)
+        disk?.let { DiskMenu(vm, it) }
     }
 }
 
+/** The disk menu, at the top right of the pane. */
 @Composable
-private fun MainMenu(vm: DisksViewModel, disk: Disk?) {
+private fun DiskMenu(vm: DisksViewModel, disk: Disk) {
     var isOpen by remember { mutableStateOf(false) }
-    val context = LocalContext.current
     Box {
-        ToolButton(Icons.Filled.MoreVert, R.string.action_more) { isOpen = true }
+        ToolButton(Icons.Filled.MoreVert, R.string.action_disk_menu) { isOpen = true }
         DropdownMenu(expanded = isOpen, onDismissRequest = { isOpen = false }) {
-            val partition = vm.selectedPartition
-            val entries = partition?.let { partitionEntries(vm, it) + null }.orEmpty() + disk?.let { diskEntries(vm, it.name) + null }.orEmpty() +
-                MenuEntry(context.getString(R.string.action_shortcuts), Icons.Filled.Keyboard, Shortcuts.keysOf(DisksCommand.SHORTCUTS)) {
-                    vm.dialog = DisksDialog.Shortcuts
-                }
-            MenuRows(entries) { isOpen = false }
+            MenuRows(diskEntries(vm, disk.name)) { isOpen = false }
         }
     }
 }
@@ -187,7 +174,20 @@ private fun JobBar(vm: DisksViewModel) {
             style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSecondaryContainer,
         )
         Spacer(Modifier.height(6.dp))
-        LinearProgressIndicator(Modifier.fillMaxWidth())
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            val progress = job.progress
+            Box(Modifier.weight(1f)) {
+                progress?.let { LinearProgressIndicator(progress = { it.fraction }, modifier = Modifier.fillMaxWidth()) }
+                    ?: LinearProgressIndicator(Modifier.fillMaxWidth())
+            }
+            progress?.let {
+                Text(
+                    stringResource(R.string.job_progress, sizeText(it.done), sizeText(it.total)),
+                    style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(start = 12.dp),
+                )
+            }
+            if (job.isCancellable) TextButton(onClick = vm::cancelJob) { Text(stringResource(R.string.action_stop)) }
+        }
     }
 }
 

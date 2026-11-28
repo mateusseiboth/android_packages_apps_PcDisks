@@ -27,6 +27,11 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.staticCompositionLocalOf
+import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.TextButton
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -54,7 +59,49 @@ private val STATUS_ICONS: Map<HealthStatus, ImageVector> = mapOf(
 fun HealthView(vm: DisksViewModel, disk: Disk) {
     val state = vm.health[disk.name] ?: HealthState.Loading
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(24.dp), verticalArrangement = Arrangement.spacedBy(20.dp)) {
-        HEALTH_VIEWS.getValue(state.javaClass)(state)
+        CompositionLocalProvider(LocalDisksViewModel provides vm, LocalDisk provides disk) {
+            HEALTH_VIEWS.getValue(state.javaClass)(state)
+        }
+    }
+}
+
+private val LocalDisksViewModel = staticCompositionLocalOf<DisksViewModel> { error("no view model") }
+private val LocalDisk = staticCompositionLocalOf<Disk> { error("no disk") }
+
+private val TEST_KINDS: List<Pair<String, Int>> = listOf("short" to R.string.test_short, "extended" to R.string.test_extended)
+
+private val TEST_RESULTS: Map<String, Int> = mapOf(
+    "passed" to R.string.test_passed, "aborted" to R.string.test_aborted, "interrupted" to R.string.test_interrupted,
+    "failed" to R.string.test_failed, "running" to R.string.test_running,
+)
+
+private val TEST_NAMES: Map<String, Int> = mapOf("short" to R.string.test_short, "extended" to R.string.test_extended)
+
+/** Start a short or extended self-test, or stop the running one; the log of the last ones under it. */
+@Composable
+private fun SelfTests(vm: DisksViewModel, h: DiskHealth) {
+    val disk = LocalDisk.current
+    val context = LocalContext.current
+    DetailsCard {
+        Text(stringResource(R.string.self_tests_title), style = MaterialTheme.typography.titleMedium)
+        if (h.isTestRunning) {
+            Text(stringResource(R.string.test_in_progress, 100 - h.testRemaining), style = MaterialTheme.typography.bodyMedium)
+            LinearProgressIndicator(progress = { (100 - h.testRemaining) / 100f }, modifier = Modifier.fillMaxWidth())
+        }
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            TEST_KINDS.forEach { (kind, name) ->
+                FilledTonalButton(onClick = { vm.selfTest(disk.name, kind) }, enabled = vm.job == null && !h.isTestRunning) {
+                    Text(stringResource(R.string.test_start, stringResource(name)))
+                }
+            }
+            if (h.isTestRunning) TextButton(onClick = { vm.selfTest(disk.name, "abort") }) { Text(stringResource(R.string.action_stop)) }
+        }
+        h.tests.take(8).forEach { t ->
+            val name = TEST_NAMES[t.kind]?.let(context::getString) ?: context.getString(R.string.test_other)
+            val result = TEST_RESULTS[t.result]?.let(context::getString) ?: t.result
+            val hours = t.hours?.let { context.resources.getQuantityString(R.plurals.value_hours, it.toInt(), it.toInt()) }.orEmpty()
+            Text(stringResource(R.string.test_line, name, result, hours), style = MaterialTheme.typography.bodyMedium)
+        }
     }
 }
 
@@ -65,7 +112,7 @@ private val HEALTH_VIEWS: Map<Class<out HealthState>, @Composable (HealthState) 
     HealthState.Unavailable::class.java to { _ ->
         StatusCard(HealthStatus.UNKNOWN, R.string.health_not_available, R.string.health_not_available_hint)
     },
-    HealthState.Ready::class.java to { state -> HealthDetails((state as HealthState.Ready).health) },
+    HealthState.Ready::class.java to { state -> HealthDetails(LocalDisksViewModel.current, (state as HealthState.Ready).health) },
 )
 
 @Composable
@@ -83,10 +130,11 @@ private fun StatusCard(status: HealthStatus, title: Int, hint: Int) {
 }
 
 @Composable
-private fun HealthDetails(h: DiskHealth) {
+private fun HealthDetails(vm: DisksViewModel, h: DiskHealth) {
     val (title, hint) = HEALTH_TEXTS.getValue(h.status)
     StatusCard(h.status, title, hint)
     StatTiles(h)
+    SelfTests(vm, h)
     DetailsCard {
         InfoRows(
             listOfNotNull(

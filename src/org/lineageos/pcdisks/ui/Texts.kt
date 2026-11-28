@@ -30,7 +30,8 @@ fun sizeText(bytes: Long): String = formatSize(LocalContext.current, bytes, curr
 
 val BUS_NAMES: Map<Bus, Int> = mapOf(
     Bus.NVME to R.string.bus_nvme, Bus.SATA to R.string.bus_sata, Bus.USB to R.string.bus_usb, Bus.MMC to R.string.bus_mmc,
-    Bus.VIRTIO to R.string.bus_virtio, Bus.SCSI to R.string.bus_scsi, Bus.OTHER to R.string.bus_other,
+    Bus.VIRTIO to R.string.bus_virtio, Bus.SCSI to R.string.bus_scsi, Bus.OPTICAL to R.string.bus_optical,
+    Bus.LOOP to R.string.bus_loop, Bus.OTHER to R.string.bus_other,
 )
 
 val TABLE_NAMES: Map<TableKind, Int> = mapOf(
@@ -50,16 +51,19 @@ fun fsName(context: Context, fs: String): String = FS_NAMES[fs]?.let(context::ge
 
 val FORMAT_NAMES: Map<FormatKind, Int> = mapOf(
     FormatKind.EXT4 to R.string.fs_ext4, FormatKind.EXFAT to R.string.fs_exfat, FormatKind.NTFS to R.string.fs_ntfs,
-    FormatKind.FAT32 to R.string.fs_fat32,
+    FormatKind.FAT32 to R.string.fs_fat32, FormatKind.F2FS to R.string.fs_f2fs, FormatKind.BTRFS to R.string.fs_btrfs,
+    FormatKind.LUKS to R.string.fs_luks_ext4,
 )
 
 val FORMAT_HINTS: Map<FormatKind, Int> = mapOf(
     FormatKind.EXT4 to R.string.format_hint_ext4, FormatKind.EXFAT to R.string.format_hint_exfat,
     FormatKind.NTFS to R.string.format_hint_ntfs, FormatKind.FAT32 to R.string.format_hint_fat32,
+    FormatKind.F2FS to R.string.format_hint_f2fs, FormatKind.BTRFS to R.string.format_hint_btrfs,
+    FormatKind.LUKS to R.string.format_hint_luks,
 )
 
 private val PART_TYPE_NAMES: Map<PartType, Int> = mapOf(
-    PartType.ESP to R.string.type_esp, PartType.MS_DATA to R.string.type_ms_data, PartType.MS_RESERVED to R.string.type_ms_reserved,
+    PartType.LINUX_LUKS to R.string.type_linux_luks, PartType.ESP to R.string.type_esp, PartType.MS_DATA to R.string.type_ms_data, PartType.MS_RESERVED to R.string.type_ms_reserved,
     PartType.WINDOWS_RECOVERY to R.string.type_windows_recovery, PartType.LINUX_FS to R.string.type_linux,
     PartType.LINUX_SWAP to R.string.type_linux_swap, PartType.LINUX_ROOT to R.string.type_linux_root,
     PartType.LINUX_HOME to R.string.type_linux_home, PartType.LINUX_LVM to R.string.type_linux_lvm,
@@ -101,11 +105,24 @@ val BLOCKER_TEXTS: Map<Blocker, Int> = mapOf(
     Blocker.READ_ONLY to R.string.blocker_read_only,
     Blocker.NO_TABLE to R.string.blocker_no_table,
     Blocker.TABLE_FULL to R.string.blocker_table_full,
+    Blocker.INNER to R.string.blocker_inner,
+    Blocker.RESIZE_UNSUPPORTED to R.string.blocker_resize_unsupported,
+    Blocker.NOT_POSIX to R.string.blocker_not_posix,
+    Blocker.NO_UUID to R.string.blocker_no_uuid,
+    Blocker.VOLD_VOLUME to R.string.blocker_vold_volume,
+    Blocker.NOT_LUKS to R.string.blocker_not_luks,
+    Blocker.LUKS2 to R.string.blocker_luks2,
+    Blocker.LOCKED to R.string.blocker_locked,
+    Blocker.UNLOCKED to R.string.blocker_unlocked,
+    Blocker.NO_MEDIA to R.string.blocker_no_media,
+    Blocker.OPTICAL to R.string.blocker_optical,
+    Blocker.NOT_AVAILABLE to R.string.blocker_not_available,
 )
 
 val STEP_TEXTS: Map<JobStep, Int> = mapOf(
     JobStep.TABLE to R.string.step_table, JobStep.WIPE to R.string.step_wipe, JobStep.FORMAT to R.string.step_format,
-    JobStep.TYPE to R.string.step_type, JobStep.WORKING to R.string.step_working,
+    JobStep.TYPE to R.string.step_type, JobStep.ENCRYPT to R.string.step_encrypt,
+    JobStep.FILESYSTEM to R.string.step_filesystem, JobStep.WORKING to R.string.step_working,
 )
 
 val HEALTH_TEXTS: Map<HealthStatus, Pair<Int, Int>> = mapOf(
@@ -131,3 +148,20 @@ val ATTRIBUTE_NAMES: Map<Int, Int> = mapOf(
     197 to R.string.attr_pending, 198 to R.string.attr_offline_uncorrectable, 199 to R.string.attr_crc_errors,
     231 to R.string.attr_life_left, 233 to R.string.attr_wearout, 241 to R.string.attr_written, 242 to R.string.attr_read,
 )
+
+/** What a volume holds, in words: "ext4", "LUKS encryption, open", "Extended partition". */
+fun contentName(context: Context, p: Partition): String {
+    val rules: List<Pair<Boolean, () -> String>> = listOf(
+        p.isExtended to { context.getString(R.string.content_extended) },
+        (p.isLuks && p.isUnlocked) to { context.getString(R.string.content_luks_open, p.luksVersion) },
+        p.isLuks to { context.getString(R.string.content_luks_locked, p.luksVersion) },
+        (p.fs == "unknown") to { context.getString(R.string.content_unknown) },
+    )
+    return rules.firstOrNull { it.first }?.second?.invoke() ?: fsName(context, p.fs)
+}
+
+/** "Mount at startup, read only" from the saved mount options. */
+fun optionsText(context: Context, p: Partition): String = listOfNotNull(
+    context.getString(R.string.option_automount).takeIf { p.options?.automount == true },
+    context.getString(R.string.option_read_only).takeIf { p.options?.readOnly == true },
+).joinToString(", ")

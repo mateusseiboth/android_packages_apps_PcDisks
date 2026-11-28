@@ -20,7 +20,10 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.InsertDriveFile
 import androidx.compose.material.icons.filled.Album
+import androidx.compose.material.icons.filled.MoreVert
+import androidx.compose.material.icons.filled.SdStorage
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.Memory
 import androidx.compose.material.icons.filled.SdCard
@@ -31,7 +34,10 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.material3.DropdownMenu
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -53,11 +59,21 @@ import org.lineageos.pcdisks.core.HealthStatus
 private val ROW_SHAPE = RoundedCornerShape(12.dp)
 const val SIDEBAR_WIDTH = 280
 
-val BUS_ICONS: Map<Bus, ImageVector> = mapOf(
-    Bus.NVME to Icons.Filled.Memory, Bus.SATA to Icons.Filled.Storage, Bus.USB to Icons.Filled.Usb,
-    Bus.MMC to Icons.Filled.SdCard, Bus.VIRTIO to Icons.Filled.Storage, Bus.SCSI to Icons.Filled.Storage,
-    Bus.OTHER to Icons.Filled.Album,
+private val CARD_READER = Regex("(?i)card|reader|\\bsd\\b|mmc")
+
+/** The first rule that fits picks a disk's icon: discs, images, cards, USB, NVMe, then SSD or hard disk. */
+private val ICON_RULES: List<Pair<(Disk) -> Boolean, ImageVector>> = listOf(
+    { d: Disk -> d.isOptical } to Icons.Filled.Album,
+    { d: Disk -> d.isLoop } to Icons.AutoMirrored.Filled.InsertDriveFile,
+    { d: Disk -> d.bus == Bus.MMC } to Icons.Filled.SdCard,
+    { d: Disk -> d.bus == Bus.USB && (!d.hasMedia || CARD_READER.containsMatchIn(d.model)) } to Icons.Filled.SdCard,
+    { d: Disk -> d.bus == Bus.USB } to Icons.Filled.Usb,
+    { d: Disk -> d.bus == Bus.NVME } to Icons.Filled.Memory,
+    { d: Disk -> !d.isRotational } to Icons.Filled.SdStorage,
+    { _: Disk -> true } to Icons.Filled.Storage,
 )
+
+fun diskIcon(disk: Disk): ImageVector = ICON_RULES.first { (applies, _) -> applies(disk) }.second
 
 @Composable
 fun healthColor(status: HealthStatus): Color {
@@ -76,7 +92,10 @@ fun Sidebar(vm: DisksViewModel) {
         Modifier.width(SIDEBAR_WIDTH.dp).fillMaxHeight().background(MaterialTheme.colorScheme.surfaceContainer)
             .verticalScroll(rememberScrollState()).padding(horizontal = 8.dp, vertical = 12.dp),
     ) {
-        Text(stringResource(R.string.app_name), style = MaterialTheme.typography.titleLarge, modifier = Modifier.padding(start = 12.dp, bottom = 12.dp))
+        Row(Modifier.padding(start = 12.dp, bottom = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+            Text(stringResource(R.string.app_name), style = MaterialTheme.typography.titleLarge, modifier = Modifier.weight(1f))
+            AppMenu(vm)
+        }
         vm.snapshot.disks.forEach { disk -> DiskRow(vm, disk, disk.name == vm.selectedDisk) }
     }
 }
@@ -98,7 +117,7 @@ private fun DiskRow(vm: DisksViewModel, disk: Disk, isCurrent: Boolean) {
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Box {
-            Icon(BUS_ICONS.getValue(disk.bus), contentDescription = null, tint = colors.onSurfaceVariant, modifier = Modifier.size(28.dp))
+            Icon(diskIcon(disk), contentDescription = null, tint = colors.onSurfaceVariant, modifier = Modifier.size(28.dp))
             status?.let {
                 Box(Modifier.align(Alignment.BottomEnd).size(10.dp).clip(CircleShape).background(colors.surfaceContainer).padding(1.5.dp)) {
                     Box(Modifier.fillMaxWidth().height(7.dp).clip(CircleShape).background(healthColor(it)))
@@ -112,12 +131,32 @@ private fun DiskRow(vm: DisksViewModel, disk: Disk, isCurrent: Boolean) {
                 fontWeight = if (isCurrent) FontWeight.SemiBold else FontWeight.Normal, maxLines = 1, overflow = TextOverflow.Ellipsis,
             )
             Text(
-                stringResource(R.string.disk_subtitle, sizeText(disk.size), stringResource(BUS_NAMES.getValue(disk.bus))),
-                style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant, maxLines = 1,
+                diskSubtitle(disk), style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant, maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
             )
         }
         if (disk.holdsInstall) {
             Icon(Icons.Filled.Lock, contentDescription = stringResource(R.string.badge_system), tint = colors.onSurfaceVariant, modifier = Modifier.size(16.dp))
+        }
+    }
+}
+
+/** "500 GB · NVMe", "No media · USB", the image's file name for an attached image. */
+@Composable
+private fun diskSubtitle(disk: Disk): String {
+    val bus = stringResource(BUS_NAMES.getValue(disk.bus))
+    val first = listOf(disk.image.takeIf { disk.isLoop && it.isNotBlank() }, stringResource(R.string.no_media).takeIf { !disk.hasMedia })
+        .firstNotNullOfOrNull { it } ?: sizeText(disk.size)
+    return stringResource(R.string.disk_subtitle, first, bus)
+}
+
+@Composable
+private fun AppMenu(vm: DisksViewModel) {
+    var isOpen by remember { mutableStateOf(false) }
+    Box {
+        ToolButton(Icons.Filled.MoreVert, R.string.action_app_menu) { isOpen = true }
+        DropdownMenu(expanded = isOpen, onDismissRequest = { isOpen = false }) {
+            MenuRows(appEntries(vm)) { isOpen = false }
         }
     }
 }

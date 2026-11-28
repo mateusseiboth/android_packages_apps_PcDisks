@@ -17,14 +17,42 @@ launcher icon is our own vector and the UI icons come from the Material icons li
 
 ## What it does
 
-- **Sidebar**: every disk (NVMe, SATA, USB, memory card, virtual), with its model, size and bus, a dot with its
-  health and a lock on the disk that holds the running system. Right click: refresh, health, new table.
-- **Partition map**: one bar per disk, each partition as wide as its share (small ones still clickable), colored
-  by family (Linux, Windows, other), free gaps striped. Click selects, double click opens (or creates a partition
-  in free space), right click opens the menu.
-- **Details** of the selected partition: label, file system, size, used and free, mount point, type (GPT type or
-  MBR id, by name), GPT name, UUID, device, start. Actions: Open in Files, Mount or Unmount, Change label, Format,
-  Delete. Free space: Create partition. A disk without a table: New partition table.
+GNOME Disks is the reference for features and layout (behavior only, no code or assets).
+
+- **Sidebar**: every disk with an icon by type (NVMe, SSD, hard disk by `rotational`, USB, card reader, CD/DVD,
+  attached image), its model and size ("No media" for empty CD/DVD drives and card readers, which are listed
+  too), a dot with its health and a lock on the disk that holds the running system. The app menu (⋮ by the title)
+  attaches a disk image and shows the shortcuts.
+- **Header**: model, size, bus, partition table, serial, device and a health chip (opens Health), with the disk
+  menu (⋮): Format disk (quick, or overwrite with zeros, then GPT, MBR or no table), Create and Restore disk image,
+  SMART data and self-tests, Drive settings (standby timer, APM), Benchmark, Eject (CD/DVD), Power off (USB),
+  Detach image.
+- **Volume map**: the disk's band, each partition as wide as its share (small ones still clickable), colored by
+  family (Linux, Windows, other), free gaps striped; under an extended partition the band of its logical ones, under
+  an open LUKS partition (or one with LVM volumes) the band of what it holds. Click selects, double click opens (or
+  creates a partition in free space), right click opens the menu.
+- **Details** of the selected volume: size, contents, file system, label, partition type (by name), GPT name,
+  UUID, device, start, mount options, the mount point as a link that opens Files, and a usage bar. The action bar:
+  Mount/Unmount (Unlock/Lock for LUKS), Open in Files, the gear menu and Delete. The gear menu: Format partition
+  (ext4, exFAT, NTFS, FAT32, F2FS, Btrfs when `mkfs.btrfs` exists, LUKS with ext4), Edit partition (type, GPT name,
+  required, legacy BIOS bootable, hidden, no automount; MBR bootable), Edit file system (label), Change passphrase,
+  Resize, Check and Repair (the result in plain words), Take ownership, Mount options (mount at startup, read only,
+  folder name), Create and Restore partition image, Benchmark partition, Delete. Free space: Create partition.
+- **Images**: the file is picked with the system file picker (`CREATE_DOCUMENT`/`OPEN_DOCUMENT`) and its
+  descriptor goes to pc-disksd with the request (`SCM_RIGHTS`, as pc-installd's `PACKAGE_INFO`); progress with a
+  Stop button (pc-disksd stops when the app closes the connection). Restoring refuses the install's disk and
+  anything mounted. Attached images are loop devices (`LOOP_CONFIGURE`, partition scan) tagged `pcdisks:<name>`.
+- **Benchmark**: `O_DIRECT` reads of 8 MiB at evenly spaced offsets (and the same bytes written back, only on a
+  disk or partition with nothing mounted and not the system's), then 100 random 4 KiB reads for the access time;
+  drawn as a chart with the averages.
+- **LUKS**: LUKS1 unlock, lock, format (aes-xts-plain64, 512-bit key, sha256) and passphrase change, written from
+  the public LUKS1 specification with BoringSSL's libcrypto (PBKDF2, hashes, AES; XTS is built on AES-ECB because
+  libcrypto has no XTS) and dm-crypt through the device-mapper ioctls. Checked on the host against cryptsetup: it
+  derives the same master key from cryptsetup's volumes, and cryptsetup opens Disks' volumes and changed
+  passphrases. LUKS2 volumes are listed (with their UUID) but not opened.
+- **Mount options** are kept in `/data/misc/pcdisks/pcdisks.conf` by file system UUID (and power settings by disk
+  model and serial); init starts pc-disksd when the boot completes, and every start mounts what is set to mount at
+  startup (for the user who set it) and applies the power settings.
 - **Health**: overall status (healthy, needs attention, failing, unknown) with one line of advice, tiles for
   temperature, hours on, life used, spare, reallocated, pending and unreadable sectors, cable errors, media and
   logged errors, unsafe shutdowns, power cycles, data read and written, the model, serial and firmware, and the
@@ -119,6 +147,11 @@ disk with `O_EXCL`, zeroes its first and last MiB and writes the table.
   critical warning bits for spare, reliability, read only or backup memory, or spare below its threshold; needs
   attention: temperature warning, 90% used or media errors.
 - Other disks (memory cards, virtual disks) and bridges that refuse: "Health not available".
+- Self-tests: SATA with SMART EXECUTE OFF-LINE IMMEDIATE (short 1, extended 2, abort 127), its progress from byte
+  363 of SMART READ DATA and the self-test log (SMART READ LOG, address 6); NVMe with Device Self-test (0x14) and
+  log page 0x06. The Health pane reads again every 5 s while a test runs.
+- Drive settings (SATA only, when IDENTIFY says so): standby timer with IDLE (0xE3) and APM with SET FEATURES
+  (0x05, 0x85 to turn it off).
 
 ## Protocol (version 1)
 
@@ -134,7 +167,7 @@ Every line is `WORD key=value key=value...\n`. Values are percent-encoded UTF-8:
 | Request | Data lines | Meaning |
 |---|---|---|
 | `HELLO` | none: `OK version=1` | |
-| `LIST` | `DISK name= model= vendor= serial= transport=nvme/sata/usb/mmc/virtio/scsi/other size= lbs= rotational= removable= read_only= table=gpt/mbr/none install=`, then `PART name= disk= number= dev=MAJ:MIN start= size= fs= label= uuid= type= part_name= mount= mounts= ours= vold= system= install= logical= extended= esp= [used= avail=]`, then `FREE disk= start= size=` | sizes and offsets in bytes; `number=0` is a disk formatted as a whole; `mount` is ours first, then vold's, then any |
+| `LIST` | `DISK ... optical= loop= media= image=`, `PART ... parent= mapping= luks= unlocked= attrs= boot=`, `OK formats=`; `DISK name= model= vendor= serial= transport=nvme/sata/usb/mmc/virtio/scsi/other size= lbs= rotational= removable= read_only= table=gpt/mbr/none install=`, then `PART name= disk= number= dev=MAJ:MIN start= size= fs= label= uuid= type= part_name= mount= mounts= ours= vold= system= install= logical= extended= esp= [used= avail=]`, then `FREE disk= start= size=` | sizes and offsets in bytes; `number=0` is a disk formatted as a whole; `mount` is ours first, then vold's, then any |
 | `MOUNT part= [read_only=1]` | none: `OK path=` | mounts under `/mnt/pcdisks` (already ours: its path) |
 | `UNMOUNT part=` or `UNMOUNT path=` | | only our own mounts (`not_ours` otherwise) |
 | `FORMAT part= fs=ext4/exfat/ntfs/vfat label=` | `STEP step=wipe/format/type` | |
@@ -142,14 +175,34 @@ Every line is `WORD key=value key=value...\n`. Values are percent-encoded UTF-8:
 | `NEW_TABLE disk= type=gpt/mbr` | | erases the disk; nothing of it may be in use |
 | `CREATE disk= start= size= fs= label=` | `STEP step=table/wipe/format/type`, then `OK part=` | in a free gap, then formatted |
 | `DELETE part=` | | primary and GPT partitions |
-| `HEALTH disk=` | `HEALTH kind=ata/nvme status=good/warning/failing/unknown model= serial= firmware= [temperature= power_on_hours= life_used= reallocated= pending= uncorrectable= crc_errors= media_errors= error_entries= unsafe_shutdowns= power_cycles= available_spare= spare_threshold= critical_warning= bytes_read= bytes_written=]`, then `ATTR id= value= worst= threshold= raw= prefail=` | fields the disk does not report are left out |
+| `EDIT_PART part= [type=] [name=] [attrs=] [boot=]` | | GPT type GUID, name and attribute bits; MBR type 0xNN and active flag |
+| `RESIZE_INFO part=` | none: `OK min= max=` | ext4 (`resize2fs -P`), Btrfs (used space plus room), F2FS (grow only) |
+| `RESIZE part= size=` | `STEP step=filesystem/table` | shrink: file system then partition; grow: the other way |
+| `CHECK part= repair=0/1` | none: `OK result=clean/fixed/errors/errors_left/failed` | unmounted only |
+| `OWN part= recursive=0/1` | | root folder (and below) to uid and gid 1000 |
+| `SET_OPTIONS part= auto= read_only= name=` | | by file system UUID; LIST shows them as `auto= read_only_option= mount_name=` |
+| `IMAGE_SAVE disk=`/`part=` (+fd) | `PROGRESS done= total=` | |
+| `IMAGE_RESTORE disk=`/`part=` (+fd) | `PROGRESS done= total=` | refuses the install's disk and anything mounted |
+| `ERASE disk= mode=quick/zeros table=gpt/mbr/none` | `PROGRESS` (zeros) | |
+| `BENCH disk=`/`part= samples= write=0/1` | `SAMPLE kind=read/write/access offset= value=`, then `OK read= write= access=` | MB/s and ms |
+| `SELF_TEST disk= kind=short/extended/abort` | | |
+| `POWER disk=` | none: `OK has_standby= has_apm= apm_level= standby= apm=` | saved values, -1 when not set |
+| `SET_POWER disk= standby= apm=` | | applied now and at every start |
+| `EJECT disk=` / `POWER_OFF disk=` | | CD/DVD; USB (SCSI delete, then the port's remove) |
+| `UNLOCK part= pass=` / `LOCK part=` / `CHANGE_PASS part= old= new=` | | LUKS1 |
+| `ATTACH name= read_only=` (+fd) | none: `OK disk=loopN` | `DETACH disk=` |
+| `HEALTH disk=` | `HEALTH kind=ata/nvme status=good/warning/failing/unknown test_running= test_remaining= model= serial= firmware= [temperature= power_on_hours= life_used= reallocated= pending= uncorrectable= crc_errors= media_errors= error_entries= unsafe_shutdowns= power_cycles= available_spare= spare_threshold= critical_warning= bytes_read= bytes_written=]`, then `ATTR id= value= worst= threshold= raw= prefail=`, then `TEST kind= result= hours=` | fields the disk does not report are left out |
 
 ### Errors
 
 `bad_request`, `not_found`, `protected`, `mounted`, `busy`, `unsupported_fs`, `mount_failed`, `unmount_failed`,
 `not_ours`, `not_mounted`, `format_failed`, `label_failed`, `label_too_long`, `label_invalid`, `table_failed`,
-`no_table`, `no_space`, `kernel_busy`, `node_missing`, `read_only_entry`, `io_error`, `not_available`. The app
-adds `unreachable`. Each has a one or two sentence text in `res/values*/strings.xml` (`src/.../Errors.kt`).
+`no_table`, `no_space`, `kernel_busy`, `node_missing`, `read_only_entry`, `io_error`, `not_available`,
+`cancelled`, `resize_unsupported`, `resize_failed`, `bad_size`, `check_failed`, `no_uuid`, `image_too_big`,
+`read_failed`, `write_failed`, `too_small`, `power_failed`, `eject_failed`, `power_off_failed`,
+`wrong_passphrase`, `not_luks`, `luks2_unsupported`, `luks_cipher_unsupported`, `unlock_failed`, `no_free_slot`,
+`attach_failed`. The app adds `unreachable` and `file_unreadable`. A request with a file has its descriptor on the
+same `sendmsg` (`SCM_RIGHTS`); long jobs stop when sending a `PROGRESS` or `SAMPLE` line fails. Each has a one or two sentence text in `res/values*/strings.xml` (`src/.../Errors.kt`).
 
 ## Keyboard
 
@@ -162,7 +215,7 @@ adds `unreachable`. Each has a one or two sentence text in `res/values*/strings.
 | Ctrl+Shift+F | Format |
 | Delete | Delete partition |
 | Ctrl+N | Create partition |
-| Ctrl+Shift+T | New partition table |
+| Ctrl+Shift+T | Format disk (new partition table) |
 | Left / Right | Previous / next partition |
 | Up / Down | Previous / next disk |
 | Ctrl+1 / Ctrl+2 | Partitions / Health |
@@ -214,8 +267,9 @@ a spare disk; read the Health pane of a SATA and an NVMe disk.
 - `device.mk`: `PRODUCT_PACKAGES += PcDisks` (it requires `pc-disksd` and `privapp-permissions-pcdisks.xml`).
 - `BoardConfig.mk`: `SYSTEM_EXT_PRIVATE_SEPOLICY_DIRS += packages/apps/PcDisks/daemon/sepolicy/private`.
 - `local_manifest.xml`: `<project path="packages/apps/PcDisks" name="android_packages_apps_PcDisks" remote="pc" revision="lineage-24.0" />`.
-- `daemon/pc-disksd.rc` (installed by `init_rc`) makes `/mnt/pcdisks` on `post-fs` and declares the service,
-  `disabled`, started by the app.
+- `daemon/pc-disksd.rc` (installed by `init_rc`) makes `/mnt/pcdisks` on `post-fs` and `/data/misc/pcdisks` on
+  `post-fs-data`, starts the service on `sys.boot_completed=1` (the automount pass), and the app starts it with
+  `ctl.start` when it is not running. pc-disksd links `libcrypto` (BoringSSL).
 
 ## SELinux
 
@@ -224,6 +278,20 @@ and socket types, `pc_disks_mnt_file` for `/mnt/pcdisks` and `pc_disks_media_fil
 `system_app` may start the service and connect. `pc_disksd.te` lists what an enforcing build still needs.
 
 ## Limits
+
+- Tools that are not in the build, so those cases are disabled in the app:
+  - **Btrfs format**: `mkfs.btrfs` (btrfs-progs is not in the tree). Disks offers Btrfs as soon as
+    `/system/bin/mkfs.btrfs` exists. Btrfs resize needs no tool (`BTRFS_IOC_RESIZE`).
+  - **NTFS resize**: `ntfsresize` is in `external/ntfs-3g/ntfsprogs/ntfsresize.c`, but
+    `external/ntfs-3g/Android.bp` builds only `mkfs.ntfs`, `fsck.ntfs` (ntfsfix) and `mount.ntfs`; it needs a
+    `cc_binary` for `ntfsresize` (with `libntfs-3g`) there.
+  - **FAT resize**: neither `fatresize` nor dosfstools is in the tree (`newfs_msdos` and `fsck_msdos` cannot
+    resize); it needs a new project.
+  - **exFAT resize**: exfatprogs has no resize tool.
+  - **F2FS shrink**: only growing is offered (`resize.f2fs` with no target fills the partition).
+- LUKS2 is not opened (listed only); LUKS1 with aes-xts-plain64 only (no cbc-essiv, no other ciphers).
+- LVM volumes show when the system activated them; Disks does not activate LVM.
+- Internal SD card slots (SDHCI) without a card have no block device, so they cannot be listed; USB card readers are.
 
 - MBR: only primary partitions are created and deleted. Logical partitions inside an extended one are listed,
   mounted, formatted and relabeled, but their entries (the EBR chain) are not changed.

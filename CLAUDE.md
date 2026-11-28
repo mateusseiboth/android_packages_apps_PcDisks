@@ -15,6 +15,9 @@
   Never weaken that check. Every destructive dialog names the disk and the partition.
 - vold's volumes (`public:MAJ,MIN`) are mounted through `StorageManager`; everything else through pc-disksd under
   `/mnt/pcdisks`. Files (PcFiles) lists that folder from its mountinfo and ejects through `UnmountReceiver`.
+- LUKS (`daemon/src/luks.c`) follows the public LUKS1 specification; after any change, check it against host
+  cryptsetup on image files in a scratch folder (unlock gives the same master key, cryptsetup opens what Disks wrote).
+- Long jobs (images, zeros, benchmark) stop when sending a line fails; the app's Stop closes the connection.
 - Protocol changes: update `daemon/src/server.c`, `core/.../DisksClient.kt` and the README table together.
 - UI text: pt-BR in `res/values-pt`, English in `res/values`; what happened and what to do, one or two sentences,
   no em dash, no design explanations, no jargon.

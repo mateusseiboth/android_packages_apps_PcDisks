@@ -3,17 +3,29 @@ package org.lineageos.pcdisks.core
 /** vold's volume for a partition (USB sticks and memory cards): Disks mounts those through vold. */
 data class VolumeLink(val id: String, val isMounted: Boolean, val path: String?)
 
-enum class PartitionAction { OPEN, MOUNT, UNMOUNT, FORMAT, LABEL, DELETE }
+enum class PartitionAction {
+    OPEN, MOUNT, UNMOUNT, FORMAT, LABEL, DELETE, EDIT, RESIZE, CHECK, REPAIR, OWN, OPTIONS,
+    IMAGE_SAVE, IMAGE_RESTORE, BENCH, UNLOCK, LOCK, CHANGE_PASS,
+}
 
-enum class DiskAction { NEW_TABLE, CREATE }
+enum class DiskAction { NEW_TABLE, CREATE, ERASE, IMAGE_SAVE, IMAGE_RESTORE, BENCH, SMART, POWER, EJECT, POWER_OFF, DETACH }
 
 /** Why an action is not offered. */
-enum class Blocker { PROTECTED, SYSTEM_MOUNT, NOT_MOUNTED, ALREADY_MOUNTED, UNSUPPORTED_FS, EXTENDED, LOGICAL, WHOLE_DISK, READ_ONLY, NO_TABLE, TABLE_FULL }
+enum class Blocker {
+    PROTECTED, SYSTEM_MOUNT, NOT_MOUNTED, ALREADY_MOUNTED, UNSUPPORTED_FS, EXTENDED, LOGICAL, WHOLE_DISK, READ_ONLY,
+    NO_TABLE, TABLE_FULL, INNER, RESIZE_UNSUPPORTED, NOT_POSIX, NO_UUID, VOLD_VOLUME, NOT_LUKS, LUKS2, LOCKED,
+    UNLOCKED, NO_MEDIA, OPTICAL, NOT_AVAILABLE,
+}
 
 /** What Disks may do with a partition or a disk. The daemon checks the same again; this greys the UI out. */
 object Rules {
     val MOUNTABLE = setOf("ext4", "f2fs", "btrfs", "ntfs", "exfat", "vfat")
     private val LABELABLE = setOf("ext4", "f2fs", "btrfs", "ntfs", "exfat", "vfat")
+    val RESIZABLE = setOf("ext4", "btrfs", "f2fs")
+    private val CHECKABLE = setOf("ext4", "f2fs", "exfat", "ntfs", "vfat")
+    private val POSIX = setOf("ext4", "f2fs", "btrfs")
+    private val ATA_BUSES = setOf(Bus.SATA, Bus.USB, Bus.SCSI)
+    private val SMART_BUSES = ATA_BUSES + Bus.NVME
     private const val MBR_PRIMARIES = 4
 
     /** Mounted by Disks or by vold: Disks can take it down before changing it. */
@@ -22,65 +34,115 @@ object Rules {
     /** Mounted somewhere Disks does not manage. */
     private fun isForeignMount(p: Partition, volume: VolumeLink?): Boolean = p.isMounted && !isOwnMount(p, volume)
 
-    private fun changeBlocker(p: Partition, disk: Disk, volume: VolumeLink?): Blocker? = listOf(
-        p.isProtected to Blocker.PROTECTED,
-        disk.isReadOnly to Blocker.READ_ONLY,
-        isForeignMount(p, volume) to Blocker.SYSTEM_MOUNT,
-    ).firstOrNull { it.first }?.second
+    private class Check(val blocker: Blocker, val applies: (Partition, Disk, VolumeLink?, DiskSnapshot) -> Boolean)
 
-    private val CHECKS: Map<PartitionAction, (Partition, Disk, VolumeLink?, DiskSnapshot) -> Blocker?> = mapOf(
-        PartitionAction.OPEN to { p, _, volume, _ ->
-            listOf(
-                p.isExtended to Blocker.EXTENDED,
-                (p.isMounted && !isOwnMount(p, volume)) to Blocker.SYSTEM_MOUNT,
-                (!p.isMounted && volume == null && p.fs !in MOUNTABLE) to Blocker.UNSUPPORTED_FS,
-            ).firstOrNull { it.first }?.second
-        },
-        PartitionAction.MOUNT to { p, _, volume, _ ->
-            listOf(
-                p.isExtended to Blocker.EXTENDED,
-                p.isMounted to Blocker.ALREADY_MOUNTED,
-                (volume == null && p.fs !in MOUNTABLE) to Blocker.UNSUPPORTED_FS,
-            ).firstOrNull { it.first }?.second
-        },
-        PartitionAction.UNMOUNT to { p, _, volume, _ ->
-            listOf(
-                p.isProtected to Blocker.PROTECTED,
-                !p.isMounted to Blocker.NOT_MOUNTED,
-                !isOwnMount(p, volume) to Blocker.SYSTEM_MOUNT,
-            ).firstOrNull { it.first }?.second
-        },
-        PartitionAction.FORMAT to { p, disk, volume, _ ->
-            changeBlocker(p, disk, volume) ?: Blocker.EXTENDED.takeIf { p.isExtended }
-        },
-        PartitionAction.LABEL to { p, disk, volume, _ ->
-            changeBlocker(p, disk, volume) ?: Blocker.UNSUPPORTED_FS.takeIf { p.fs !in LABELABLE }
-        },
-        PartitionAction.DELETE to { p, disk, volume, snapshot ->
-            changeBlocker(p, disk, volume) ?: listOf(
-                p.isWholeDisk to Blocker.WHOLE_DISK,
-                p.isLogical to Blocker.LOGICAL,
-                (p.isExtended && snapshot.partitionsOf(p.disk).any { it.isLogical }) to Blocker.LOGICAL,
-            ).firstOrNull { it.first }?.second
-        },
+    private fun check(blocker: Blocker, applies: (Partition, Disk, VolumeLink?, DiskSnapshot) -> Boolean) = Check(blocker, applies)
+
+    /** Anything that changes the partition: never the system's, never on a read-only disk or under a foreign mount. */
+    private val CHANGE = listOf(
+        check(Blocker.PROTECTED) { p, _, _, _ -> p.isProtected },
+        check(Blocker.READ_ONLY) { _, d, _, _ -> d.isReadOnly },
+        check(Blocker.SYSTEM_MOUNT) { p, _, v, _ -> isForeignMount(p, v) },
+    )
+    private val NOT_EXTENDED = check(Blocker.EXTENDED) { p, _, _, _ -> p.isExtended }
+    private val TABLE_ENTRY = listOf(
+        check(Blocker.WHOLE_DISK) { p, _, _, _ -> p.isWholeDisk },
+        check(Blocker.INNER) { p, _, _, _ -> p.isInner },
+        check(Blocker.LOGICAL) { p, _, _, _ -> p.isLogical },
+    )
+    private val LUKS_ONLY = listOf(
+        check(Blocker.NOT_LUKS) { p, _, _, _ -> !p.isLuks },
+        check(Blocker.LUKS2) { p, _, _, _ -> p.luksVersion != 1 },
+    )
+
+    private val CHECKS: Map<PartitionAction, List<Check>> = mapOf(
+        PartitionAction.OPEN to listOf(
+            NOT_EXTENDED,
+            check(Blocker.SYSTEM_MOUNT) { p, _, v, _ -> isForeignMount(p, v) },
+            check(Blocker.UNSUPPORTED_FS) { p, _, v, _ -> !p.isMounted && v == null && p.fs !in MOUNTABLE },
+        ),
+        PartitionAction.MOUNT to listOf(
+            NOT_EXTENDED,
+            check(Blocker.ALREADY_MOUNTED) { p, _, _, _ -> p.isMounted },
+            check(Blocker.UNSUPPORTED_FS) { p, _, v, _ -> v == null && p.fs !in MOUNTABLE },
+        ),
+        PartitionAction.UNMOUNT to listOf(
+            check(Blocker.PROTECTED) { p, _, _, _ -> p.isProtected },
+            check(Blocker.NOT_MOUNTED) { p, _, _, _ -> !p.isMounted },
+            check(Blocker.SYSTEM_MOUNT) { p, _, v, _ -> !isOwnMount(p, v) },
+        ),
+        PartitionAction.FORMAT to CHANGE + NOT_EXTENDED,
+        PartitionAction.LABEL to CHANGE + check(Blocker.UNSUPPORTED_FS) { p, _, _, _ -> p.fs !in LABELABLE },
+        PartitionAction.DELETE to CHANGE + TABLE_ENTRY.take(2) + listOf(
+            check(Blocker.LOGICAL) { p, _, _, s -> p.isLogical || (p.isExtended && s.partitionsOf(p.disk).any { it.isLogical }) },
+            check(Blocker.UNLOCKED) { p, _, _, _ -> p.isUnlocked },
+        ),
+        PartitionAction.EDIT to CHANGE + TABLE_ENTRY + NOT_EXTENDED,
+        PartitionAction.RESIZE to CHANGE + TABLE_ENTRY + NOT_EXTENDED +
+            check(Blocker.RESIZE_UNSUPPORTED) { p, _, _, _ -> p.fs !in RESIZABLE },
+        PartitionAction.CHECK to listOf(
+            check(Blocker.SYSTEM_MOUNT) { p, _, v, _ -> isForeignMount(p, v) },
+            check(Blocker.UNSUPPORTED_FS) { p, _, _, _ -> p.fs !in CHECKABLE },
+        ),
+        PartitionAction.REPAIR to CHANGE + check(Blocker.UNSUPPORTED_FS) { p, _, _, _ -> p.fs !in CHECKABLE },
+        PartitionAction.OWN to CHANGE + check(Blocker.NOT_POSIX) { p, _, _, _ -> p.fs !in POSIX },
+        PartitionAction.OPTIONS to listOf(
+            check(Blocker.PROTECTED) { p, _, _, _ -> p.isProtected },
+            check(Blocker.VOLD_VOLUME) { _, _, v, _ -> v != null },
+            check(Blocker.UNSUPPORTED_FS) { p, _, _, _ -> p.fs !in MOUNTABLE },
+            check(Blocker.NO_UUID) { p, _, _, _ -> p.uuid.isBlank() },
+        ),
+        PartitionAction.IMAGE_SAVE to listOf(NOT_EXTENDED),
+        PartitionAction.IMAGE_RESTORE to CHANGE + NOT_EXTENDED + check(Blocker.UNLOCKED) { p, _, _, _ -> p.isUnlocked },
+        PartitionAction.BENCH to listOf(NOT_EXTENDED),
+        PartitionAction.UNLOCK to LUKS_ONLY + check(Blocker.UNLOCKED) { p, _, _, _ -> p.isUnlocked },
+        PartitionAction.LOCK to listOf(
+            check(Blocker.NOT_LUKS) { p, _, _, _ -> !p.isLuks },
+            check(Blocker.LOCKED) { p, _, _, _ -> !p.isUnlocked },
+            check(Blocker.PROTECTED) { p, _, _, _ -> p.isProtected },
+        ),
+        PartitionAction.CHANGE_PASS to LUKS_ONLY + check(Blocker.PROTECTED) { p, _, _, _ -> p.isProtected },
     )
 
     fun check(action: PartitionAction, p: Partition, disk: Disk, volume: VolumeLink?, snapshot: DiskSnapshot): Blocker? =
-        CHECKS.getValue(action)(p, disk, volume, snapshot)
+        CHECKS.getValue(action).firstOrNull { it.applies(p, disk, volume, snapshot) }?.blocker
 
     private class DiskRule(val blocker: Blocker, val applies: (Disk, List<Partition>, Map<String, VolumeLink>) -> Boolean)
 
-    /** A new table erases the whole disk; a new partition only takes free space, even on the system's disk. */
+    private val NO_MEDIA = DiskRule(Blocker.NO_MEDIA) { disk, _, _ -> !disk.hasMedia }
+
+    /** Erasing or restoring takes the whole disk: never the system's, nothing of it mounted elsewhere. */
+    private val WHOLE_DISK_CHANGE = listOf(
+        NO_MEDIA,
+        DiskRule(Blocker.PROTECTED) { disk, _, _ -> disk.holdsInstall },
+        DiskRule(Blocker.OPTICAL) { disk, _, _ -> disk.isOptical },
+        DiskRule(Blocker.READ_ONLY) { disk, _, _ -> disk.isReadOnly },
+        DiskRule(Blocker.SYSTEM_MOUNT) { _, parts, volumes -> parts.any { it.isProtected || isForeignMount(it, volumes[it.name]) } },
+    )
+
+    /** A new partition only takes free space, even on the system's disk. */
     private val DISK_RULES: Map<DiskAction, List<DiskRule>> = mapOf(
-        DiskAction.NEW_TABLE to listOf(
-            DiskRule(Blocker.PROTECTED) { disk, _, _ -> disk.holdsInstall },
-            DiskRule(Blocker.READ_ONLY) { disk, _, _ -> disk.isReadOnly },
-            DiskRule(Blocker.SYSTEM_MOUNT) { _, parts, volumes -> parts.any { it.isProtected || isForeignMount(it, volumes[it.name]) } },
-        ),
+        DiskAction.NEW_TABLE to WHOLE_DISK_CHANGE,
+        DiskAction.ERASE to WHOLE_DISK_CHANGE,
+        DiskAction.IMAGE_RESTORE to WHOLE_DISK_CHANGE,
         DiskAction.CREATE to listOf(
+            NO_MEDIA,
             DiskRule(Blocker.READ_ONLY) { disk, _, _ -> disk.isReadOnly },
             DiskRule(Blocker.NO_TABLE) { disk, _, _ -> disk.table == TableKind.NONE },
-            DiskRule(Blocker.TABLE_FULL) { disk, parts, _ -> disk.table == TableKind.MBR && parts.count { !it.isLogical } >= MBR_PRIMARIES },
+            DiskRule(Blocker.TABLE_FULL) { disk, parts, _ -> disk.table == TableKind.MBR && parts.count { !it.isLogical && !it.isInner } >= MBR_PRIMARIES },
+        ),
+        DiskAction.IMAGE_SAVE to listOf(NO_MEDIA),
+        DiskAction.BENCH to listOf(NO_MEDIA),
+        DiskAction.SMART to listOf(NO_MEDIA, DiskRule(Blocker.NOT_AVAILABLE) { disk, _, _ -> disk.bus !in SMART_BUSES || disk.isOptical }),
+        DiskAction.POWER to listOf(DiskRule(Blocker.NOT_AVAILABLE) { disk, _, _ -> disk.bus !in ATA_BUSES || disk.isOptical }),
+        DiskAction.EJECT to listOf(DiskRule(Blocker.NOT_AVAILABLE) { disk, _, _ -> !disk.isOptical }),
+        DiskAction.POWER_OFF to listOf(
+            DiskRule(Blocker.NOT_AVAILABLE) { disk, _, _ -> !disk.canPowerOff },
+            DiskRule(Blocker.SYSTEM_MOUNT) { _, parts, volumes -> parts.any { isForeignMount(it, volumes[it.name]) } },
+        ),
+        DiskAction.DETACH to listOf(
+            DiskRule(Blocker.NOT_AVAILABLE) { disk, _, _ -> !disk.isLoop },
+            DiskRule(Blocker.SYSTEM_MOUNT) { _, parts, volumes -> parts.any { isForeignMount(it, volumes[it.name]) } },
         ),
     )
 
@@ -89,6 +151,24 @@ object Rules {
         val parts = snapshot.partitionsOf(disk.name)
         return DISK_RULES.getValue(action).firstOrNull { it.applies(disk, parts, volumes) }?.blocker
     }
+}
+
+/** GPT attribute bits and the names Disks shows for them. */
+enum class PartFlag(val bit: Int) { REQUIRED(0), LEGACY_BOOT(2), READ_ONLY(60), HIDDEN(62), NO_AUTOMOUNT(63) }
+
+object PartFlags {
+    fun has(attrs: Long, flag: PartFlag): Boolean = attrs ushr flag.bit and 1L == 1L
+
+    fun with(attrs: Long, flag: PartFlag, on: Boolean): Long {
+        val mask = 1L shl flag.bit
+        return attrs and mask.inv() or (mask.takeIf { on } ?: 0L)
+    }
+}
+
+/** Standby timer choices (seconds, 0 = never) and APM levels the power dialog offers. */
+object PowerChoices {
+    val STANDBY = listOf(0, 60, 120, 300, 600, 900, 1200, 1800, 3600, 7200)
+    val APM = listOf(255, 254, 192, 128, 64, 1)
 }
 
 /** What each file system accepts as a label (pc-disksd checks the same). */

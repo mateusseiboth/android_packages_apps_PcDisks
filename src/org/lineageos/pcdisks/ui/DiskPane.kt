@@ -4,6 +4,7 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -12,7 +13,6 @@ import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -21,41 +21,47 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.OpenInNew
-import androidx.compose.material.icons.filled.AddCircleOutline
-import androidx.compose.material.icons.filled.Delete
-import androidx.compose.material.icons.filled.DriveFileRenameOutline
-import androidx.compose.material.icons.filled.Eject
-import androidx.compose.material.icons.filled.FormatPaint
+import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Lock
+import androidx.compose.material.icons.filled.LockOpen
 import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.Remove
+import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material.icons.filled.Stop
 import androidx.compose.material.icons.filled.TableChart
-import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import org.lineageos.pcdisks.DisksViewModel
+import org.lineageos.pcdisks.HealthState
 import org.lineageos.pcdisks.MenuTarget
 import org.lineageos.pcdisks.R
 import org.lineageos.pcdisks.core.Blocker
@@ -71,7 +77,8 @@ import org.lineageos.pcdisks.core.Segment
 import org.lineageos.pcdisks.core.TableKind
 
 private val CARD_SHAPE = RoundedCornerShape(16.dp)
-private val BAR_SHAPE = RoundedCornerShape(12.dp)
+private val CELL_SHAPE = RoundedCornerShape(6.dp)
+private const val BAND_HEIGHT = 64
 
 @Composable
 fun PartitionsView(vm: DisksViewModel, disk: Disk) {
@@ -79,14 +86,26 @@ fun PartitionsView(vm: DisksViewModel, disk: Disk) {
         Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(24.dp),
         verticalArrangement = Arrangement.spacedBy(20.dp),
     ) {
-        DiskSummary(disk)
-        if (disk.table == TableKind.NONE && vm.snapshot.partitionsOf(disk.name).isEmpty()) return@Column NoTableCard(vm, disk)
-        PartitionBar(vm, disk)
-        when (val segment = vm.selectedSegment) {
-            is Segment.Part -> PartitionDetails(vm, disk, segment.partition)
-            is Segment.Free -> FreeDetails(vm, disk, segment.space)
-            null -> Unit
-        }
+        DiskSummary(vm, disk)
+        DISK_BODIES.first { (applies, _) -> applies(vm, disk) }.second(vm, disk)
+    }
+}
+
+/** What the pane shows under the summary: no media, no table, or the volumes. */
+private val DISK_BODIES: List<Pair<(DisksViewModel, Disk) -> Boolean, @Composable (DisksViewModel, Disk) -> Unit>> = listOf(
+    { _: DisksViewModel, d: Disk -> !d.hasMedia } to { _, d -> NoMediaCard(d) },
+    { vm: DisksViewModel, d: Disk -> d.table == TableKind.NONE && vm.snapshot.partitionsOf(d.name).isEmpty() } to { vm, d -> NoTableCard(vm, d) },
+    { _: DisksViewModel, _: Disk -> true } to { vm, d -> VolumesView(vm, d) },
+)
+
+@Composable
+private fun VolumesView(vm: DisksViewModel, disk: Disk) {
+    Text(stringResource(R.string.volumes_title), style = MaterialTheme.typography.titleMedium)
+    VolumeMap(vm, disk)
+    when (val segment = vm.selectedSegment) {
+        is Segment.Part -> PartitionDetails(vm, disk, segment.partition)
+        is Segment.Free -> FreeDetails(vm, disk, segment.space)
+        null -> Unit
     }
 }
 
@@ -94,24 +113,40 @@ fun PartitionsView(vm: DisksViewModel, disk: Disk) {
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun DiskSummary(disk: Disk) {
+private fun DiskSummary(vm: DisksViewModel, disk: Disk) {
     val context = LocalContext.current
     Row(verticalAlignment = Alignment.CenterVertically) {
-        Icon(BUS_ICONS.getValue(disk.bus), contentDescription = null, modifier = Modifier.size(48.dp), tint = MaterialTheme.colorScheme.primary)
+        Icon(diskIcon(disk), contentDescription = null, modifier = Modifier.size(48.dp), tint = MaterialTheme.colorScheme.primary)
         Spacer(Modifier.width(16.dp))
         Column(Modifier.weight(1f)) {
             Text(diskTitle(context, disk), style = MaterialTheme.typography.headlineSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
             Spacer(Modifier.height(6.dp))
             FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                InfoChip(sizeText(disk.size))
+                if (disk.hasMedia) InfoChip(sizeText(disk.size))
                 InfoChip(stringResource(BUS_NAMES.getValue(disk.bus)))
-                InfoChip(stringResource(TABLE_NAMES.getValue(disk.table)))
-                InfoChip(stringResource(if (disk.isRotational) R.string.disk_hdd else R.string.disk_ssd))
-                InfoChip("/dev/block/${disk.name}")
+                if (disk.hasMedia) InfoChip(stringResource(TABLE_NAMES.getValue(disk.table)))
                 if (disk.serial.isNotBlank()) InfoChip(stringResource(R.string.disk_serial, disk.serial))
+                if (disk.isLoop) InfoChip(disk.image)
+                InfoChip("/dev/block/${disk.name}")
                 if (disk.isReadOnly) InfoChip(stringResource(R.string.disk_read_only))
                 if (disk.holdsInstall) InfoChip(stringResource(R.string.badge_system), Icons.Filled.Lock)
+                HealthChip(vm, disk)
             }
+        }
+    }
+}
+
+/** The disk's health at a glance; a click opens the Health pane. */
+@Composable
+private fun HealthChip(vm: DisksViewModel, disk: Disk) {
+    val health = (vm.health[disk.name] as? HealthState.Ready)?.health ?: return
+    val (title, _) = HEALTH_TEXTS.getValue(health.status)
+    Surface(shape = RoundedCornerShape(8.dp), color = MaterialTheme.colorScheme.surfaceContainerHigh,
+        modifier = Modifier.clip(RoundedCornerShape(8.dp)).clickable { vm.requestDisk(DiskAction.SMART, disk.name) }) {
+        Row(Modifier.padding(horizontal = 10.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+            Box(Modifier.size(8.dp).clip(CircleShape).background(healthColor(health.status)))
+            Spacer(Modifier.width(6.dp))
+            Text(stringResource(title), style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
     }
 }
@@ -130,21 +165,30 @@ fun InfoChip(text: String, icon: ImageVector? = null) {
 }
 
 @Composable
+private fun NoMediaCard(disk: Disk) {
+    DetailsCard {
+        Text(stringResource(R.string.no_media_title), style = MaterialTheme.typography.titleMedium)
+        val hint = mapOf(true to R.string.no_media_disc, false to R.string.no_media_card).getValue(disk.isOptical)
+        Text(stringResource(hint), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+    }
+}
+
+@Composable
 private fun NoTableCard(vm: DisksViewModel, disk: Disk) {
     DetailsCard {
         Text(stringResource(R.string.no_table_title), style = MaterialTheme.typography.titleMedium)
         Text(stringResource(R.string.no_table_text), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
         Spacer(Modifier.height(8.dp))
-        FilledTonalButton(onClick = { vm.requestNewTable(disk.name) }, enabled = vm.isAllowed(DiskAction.NEW_TABLE, disk)) {
-            ButtonContent(Icons.Filled.TableChart, R.string.action_new_table)
+        FilledTonalButton(onClick = { vm.requestNewTable(disk.name) }, enabled = vm.isAllowed(DiskAction.ERASE, disk)) {
+            ButtonContent(Icons.Filled.TableChart, R.string.action_erase)
         }
-        vm.blockerOf(DiskAction.NEW_TABLE, disk)?.let { BlockerLine(it) }
+        vm.blockerOf(DiskAction.ERASE, disk)?.let { BlockerLine(it) }
     }
 }
 
-// The map.
+// The volume map: the disk's band, and under a segment the band of what it holds.
 
-/** Colors by what a segment holds: Linux, Windows and other file systems, free space. */
+/** Colors by what a segment holds: Linux, Windows and other file systems, encrypted, free space. */
 @Composable
 private fun segmentColors(segment: Segment): Pair<Color, Color> {
     val c = MaterialTheme.colorScheme
@@ -152,53 +196,63 @@ private fun segmentColors(segment: Segment): Pair<Color, Color> {
     val groups = mapOf(
         setOf("ext4", "f2fs", "btrfs", "xfs", "erofs") to (c.primaryContainer to c.onPrimaryContainer),
         setOf("ntfs", "exfat", "vfat", "bitlocker") to (c.tertiaryContainer to c.onTertiaryContainer),
-        setOf("swap", "luks", "lvm", "raid", "iso9660") to (c.secondaryContainer to c.onSecondaryContainer),
+        setOf("swap", "luks", "lvm", "raid", "iso9660", "extended") to (c.secondaryContainer to c.onSecondaryContainer),
     )
     return groups.entries.firstOrNull { fs in it.key }?.value ?: (c.surfaceContainerHighest to c.onSurface)
 }
 
 @Composable
-private fun PartitionBar(vm: DisksViewModel, disk: Disk) {
-    val cells = PartitionMap.build(disk, vm.snapshot)
-    Row(Modifier.fillMaxWidth().height(76.dp).clip(BAR_SHAPE), horizontalArrangement = Arrangement.spacedBy(3.dp)) {
-        cells.forEach { cell -> SegmentCell(vm, cell, Modifier.weight(cell.weight)) }
+private fun VolumeMap(vm: DisksViewModel, disk: Disk) {
+    Band(vm, PartitionMap.build(disk, vm.snapshot))
+}
+
+@Composable
+private fun Band(vm: DisksViewModel, cells: List<MapCell>) {
+    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(3.dp)) {
+        cells.forEach { cell -> SegmentColumn(vm, cell, Modifier.weight(cell.weight)) }
+    }
+}
+
+/** A segment, and right under it the band of the volumes it holds (logical partitions, an open LUKS volume). */
+@Composable
+private fun SegmentColumn(vm: DisksViewModel, cell: MapCell, modifier: Modifier) {
+    val children = PartitionMap.childrenOf(cell.segment, vm.snapshot)
+    Column(modifier, verticalArrangement = Arrangement.spacedBy(3.dp)) {
+        SegmentCell(vm, cell.segment)
+        if (children.isNotEmpty()) Band(vm, PartitionMap.weigh(children, cell.segment.size))
     }
 }
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
-private fun SegmentCell(vm: DisksViewModel, cell: MapCell, modifier: Modifier) {
+private fun SegmentCell(vm: DisksViewModel, segment: Segment) {
     val context = LocalContext.current
-    val segment = cell.segment
     val (background, content) = segmentColors(segment)
     val isSelected = segment.key == vm.selectedKey
     val stripe = MaterialTheme.colorScheme.outlineVariant
-    val border = if (isSelected) BorderStroke(3.dp, MaterialTheme.colorScheme.primary) else null
     val partition = (segment as? Segment.Part)?.partition
+    val border = BorderStroke(3.dp, MaterialTheme.colorScheme.primary).takeIf { isSelected }
     Box(
-        modifier.fillMaxHeight().clip(RoundedCornerShape(6.dp)).background(background)
-            .then(if (partition == null) Modifier.drawBehind { drawStripes(stripe) } else Modifier)
-            .then(border?.let { Modifier.border(it, RoundedCornerShape(6.dp)) } ?: Modifier)
-            .combinedClickable(
-                onClick = { vm.selectSegment(segment.key) },
-                onDoubleClick = { vm.run(DisksCommand.OPEN) },
-            )
+        Modifier.fillMaxWidth().height(BAND_HEIGHT.dp).clip(CELL_SHAPE).background(background)
+            .then(Modifier.drawBehind { drawStripes(stripe) }.takeIf { partition == null } ?: Modifier)
+            .then(border?.let { Modifier.border(it, CELL_SHAPE) } ?: Modifier)
+            .combinedClickable(onClick = { vm.selectSegment(segment.key) }, onDoubleClick = { vm.run(DisksCommand.OPEN) })
             .onSecondaryClick { position -> vm.openMenu(MenuTarget.Segment(segment.key), position) }
-            .padding(horizontal = 10.dp, vertical = 8.dp),
+            .padding(horizontal = 10.dp, vertical = 6.dp),
     ) {
         Column(Modifier.align(Alignment.CenterStart)) {
             val title = partition?.let { partitionTitle(context, it) } ?: stringResource(R.string.free_space)
             Text(title, style = MaterialTheme.typography.labelLarge, color = content, maxLines = 1, overflow = TextOverflow.Ellipsis)
             Text(sizeText(segment.size), style = MaterialTheme.typography.bodySmall, color = content.copy(alpha = 0.8f), maxLines = 1)
-            partition?.let { Text(fsName(context, it.fs), style = MaterialTheme.typography.bodySmall, color = content.copy(alpha = 0.8f), maxLines = 1) }
+            partition?.let { Text(contentName(context, it), style = MaterialTheme.typography.bodySmall, color = content.copy(alpha = 0.8f), maxLines = 1) }
         }
-        if (partition?.isProtected == true) {
+        if (partition?.isProtected == true || partition?.isLuks == true) {
             Icon(Icons.Filled.Lock, contentDescription = null, tint = content, modifier = Modifier.align(Alignment.TopEnd).size(14.dp))
         }
     }
 }
 
-private fun androidx.compose.ui.graphics.drawscope.DrawScope.drawStripes(color: Color) {
+private fun DrawScope.drawStripes(color: Color) {
     val step = 14.dp.toPx()
     var x = -size.height
     while (x < size.width) {
@@ -221,21 +275,21 @@ private fun PartitionDetails(vm: DisksViewModel, disk: Disk, p: Partition) {
     val context = LocalContext.current
     DetailsCard {
         Row(verticalAlignment = Alignment.CenterVertically) {
-            Text(partitionTitle(context, p), style = MaterialTheme.typography.titleLarge, modifier = Modifier.weight(1f, fill = false))
-            if (p.isProtected) {
-                Spacer(Modifier.width(10.dp))
-                InfoChip(stringResource(R.string.badge_system), Icons.Filled.Lock)
+            Column(Modifier.weight(1f)) {
+                Text(partitionTitle(context, p), style = MaterialTheme.typography.titleLarge)
+                Text(
+                    stringResource(R.string.partition_subtitle, p.name, contentName(context, p), sizeText(p.size)),
+                    style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
             }
+            if (p.isProtected) InfoChip(stringResource(R.string.badge_system), Icons.Filled.Lock)
         }
-        Text(
-            stringResource(R.string.partition_subtitle, p.name, fsName(context, p.fs), sizeText(p.size)),
-            style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
         UsageBar(p)
         Spacer(Modifier.height(8.dp))
         InfoRows(partitionRows(vm, p))
+        MountRow(vm, p)
         Spacer(Modifier.height(12.dp))
-        PartitionActions(vm, p)
+        VolumeActionBar(vm, p)
         blockerLine(vm, p)?.let { BlockerLine(it) }
         if (disk.table == TableKind.MBR && p.isLogical) BlockerLine(Blocker.LOGICAL)
     }
@@ -270,18 +324,35 @@ private fun UsageBar(p: Partition) {
 @Composable
 private fun partitionRows(vm: DisksViewModel, p: Partition): List<Pair<Int, String>> {
     val context = LocalContext.current
-    val mount = vm.openPathOf(p) ?: p.mountPoint
     return listOfNotNull(
-        R.string.row_fs to fsName(context, p.fs),
-        (R.string.row_label to p.label).takeIf { p.label.isNotBlank() },
         R.string.row_size to sizeText(p.size),
-        (R.string.row_mount to mount.ifBlank { context.getString(R.string.not_mounted) }),
+        R.string.row_contents to contentName(context, p),
+        (R.string.row_fs to fsName(context, p.fs)).takeIf { p.fs != "unknown" },
+        (R.string.row_label to p.label).takeIf { p.label.isNotBlank() },
         (R.string.row_type to partTypeName(context, p.type)).takeIf { p.type.isNotBlank() },
         (R.string.row_part_name to p.partName).takeIf { p.partName.isNotBlank() },
         (R.string.row_uuid to p.uuid).takeIf { p.uuid.isNotBlank() },
         R.string.row_device to "/dev/block/${p.name}",
-        (R.string.row_start to sizeText(p.start)).takeIf { !p.isWholeDisk },
+        (R.string.row_start to sizeText(p.start)).takeIf { p.number > 0 },
+        (R.string.row_options to optionsText(context, p)).takeIf { p.options?.automount == true || p.options?.readOnly == true },
     )
+}
+
+/** The mount point, as a link that opens it in Files when apps can reach it. */
+@Composable
+private fun MountRow(vm: DisksViewModel, p: Partition) {
+    val path = vm.openPathOf(p)
+    val text = path ?: p.mountPoint.ifBlank { stringResource(R.string.not_mounted) }
+    val colors = MaterialTheme.colorScheme
+    Row(Modifier.fillMaxWidth().padding(vertical = 3.dp)) {
+        Text(stringResource(R.string.row_mount), style = MaterialTheme.typography.bodyMedium, color = colors.onSurfaceVariant, modifier = Modifier.width(180.dp))
+        Text(
+            text, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium,
+            color = colors.primary.takeIf { path != null } ?: colors.onSurface,
+            textDecoration = TextDecoration.Underline.takeIf { path != null },
+            modifier = path?.let { Modifier.clickable { vm.openInFiles(it) } } ?: Modifier,
+        )
+    }
 }
 
 @Composable
@@ -294,41 +365,32 @@ fun InfoRows(rows: List<Pair<Int, String>>) {
     }
 }
 
-private class MountButton(val icon: ImageVector, val text: Int, val action: PartitionAction, val run: (DisksViewModel, Partition) -> Unit)
+private class BarButton(val icon: ImageVector, val text: Int, val action: PartitionAction, val run: (DisksViewModel, Partition) -> Unit)
 
-/** Mounted partitions offer Unmount, the others Mount. */
-private val MOUNT_BUTTONS: Map<Boolean, MountButton> = mapOf(
-    true to MountButton(Icons.Filled.Eject, R.string.action_unmount, PartitionAction.UNMOUNT) { vm, p -> vm.unmount(p) },
-    false to MountButton(Icons.Filled.PlayArrow, R.string.action_mount, PartitionAction.MOUNT) { vm, p -> vm.mount(p) },
+/** The first button of the bar: unlock or lock a LUKS partition, else mount or unmount. */
+private val MAIN_BUTTONS: List<Pair<(Partition) -> Boolean, BarButton>> = listOf(
+    { p: Partition -> p.isLuks && !p.isUnlocked } to BarButton(Icons.Filled.LockOpen, R.string.action_unlock, PartitionAction.UNLOCK) { vm, p -> vm.request(PartitionAction.UNLOCK, p) },
+    { p: Partition -> p.isLuks } to BarButton(Icons.Filled.Lock, R.string.action_lock, PartitionAction.LOCK) { vm, p -> vm.lock(p) },
+    { p: Partition -> p.isMounted } to BarButton(Icons.Filled.Stop, R.string.action_unmount, PartitionAction.UNMOUNT) { vm, p -> vm.unmount(p) },
+    { _: Partition -> true } to BarButton(Icons.Filled.PlayArrow, R.string.action_mount, PartitionAction.MOUNT) { vm, p -> vm.mount(p) },
 )
 
-@OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun PartitionActions(vm: DisksViewModel, p: Partition) {
-    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        Button(onClick = { vm.open(p) }, enabled = vm.isAllowed(PartitionAction.OPEN, p)) {
-            ButtonContent(Icons.AutoMirrored.Filled.OpenInNew, R.string.action_open)
+private fun VolumeActionBar(vm: DisksViewModel, p: Partition) {
+    val main = MAIN_BUTTONS.first { (applies, _) -> applies(p) }.second
+    var isGearOpen by remember { mutableStateOf(false) }
+    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+        ToolButton(main.icon, main.text, enabled = vm.isAllowed(main.action, p)) { main.run(vm, p) }
+        ToolButton(Icons.AutoMirrored.Filled.OpenInNew, R.string.action_open, enabled = vm.isAllowed(PartitionAction.OPEN, p) && !p.isLuks) { vm.open(p) }
+        Box {
+            ToolButton(Icons.Filled.Settings, R.string.action_more_volume) { isGearOpen = true }
+            DropdownMenu(expanded = isGearOpen, onDismissRequest = { isGearOpen = false }) {
+                MenuRows(gearEntries(vm, p)) { isGearOpen = false }
+            }
         }
-        val mountButton = MOUNT_BUTTONS.getValue(p.isMounted)
-        FilledTonalButton(onClick = { mountButton.run(vm, p) }, enabled = vm.isAllowed(mountButton.action, p)) {
-            ButtonContent(mountButton.icon, mountButton.text)
-        }
-        OutlinedButton(onClick = { vm.requestLabel(p) }, enabled = vm.isAllowed(PartitionAction.LABEL, p)) {
-            ButtonContent(Icons.Filled.DriveFileRenameOutline, R.string.action_label)
-        }
-        DangerButton(Icons.Filled.FormatPaint, R.string.action_format, vm.isAllowed(PartitionAction.FORMAT, p)) { vm.requestFormat(p) }
-        DangerButton(Icons.Filled.Delete, R.string.action_delete, vm.isAllowed(PartitionAction.DELETE, p)) { vm.requestDelete(p) }
+        Spacer(Modifier.weight(1f))
+        ToolButton(Icons.Filled.Remove, R.string.action_delete, enabled = vm.isAllowed(PartitionAction.DELETE, p)) { vm.requestDelete(p) }
     }
-}
-
-@Composable
-private fun DangerButton(icon: ImageVector, text: Int, enabled: Boolean, onClick: () -> Unit) {
-    val error = MaterialTheme.colorScheme.error
-    OutlinedButton(
-        onClick = onClick, enabled = enabled,
-        colors = ButtonDefaults.outlinedButtonColors(contentColor = error),
-        border = BorderStroke(1.dp, if (enabled) error.copy(alpha = 0.6f) else MaterialTheme.colorScheme.outlineVariant),
-    ) { ButtonContent(icon, text) }
 }
 
 @Composable
@@ -344,8 +406,8 @@ private fun FreeDetails(vm: DisksViewModel, disk: Disk, free: FreeSpace) {
         Text(stringResource(R.string.free_space), style = MaterialTheme.typography.titleLarge)
         Text(stringResource(R.string.free_text, sizeText(free.size)), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
         Spacer(Modifier.height(12.dp))
-        Button(onClick = { vm.requestCreate(free) }, enabled = vm.isAllowed(DiskAction.CREATE, disk)) {
-            ButtonContent(Icons.Filled.AddCircleOutline, R.string.action_create)
+        Row {
+            ToolButton(Icons.Filled.Add, R.string.action_create, enabled = vm.isAllowed(DiskAction.CREATE, disk)) { vm.requestCreate(free) }
         }
         vm.blockerOf(DiskAction.CREATE, disk)?.let { BlockerLine(it) }
     }

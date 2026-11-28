@@ -2,7 +2,8 @@ package org.lineageos.pcdisks.core
 
 /** How a disk is attached; the sidebar picks its icon by it. */
 enum class Bus(val wire: String) {
-    NVME("nvme"), SATA("sata"), USB("usb"), MMC("mmc"), VIRTIO("virtio"), SCSI("scsi"), OTHER("other");
+    NVME("nvme"), SATA("sata"), USB("usb"), MMC("mmc"), VIRTIO("virtio"), SCSI("scsi"), OPTICAL("optical"), LOOP("loop"),
+    OTHER("other");
 
     companion object {
         private val BY_WIRE = entries.associateBy { it.wire }
@@ -35,7 +36,14 @@ data class Disk(
     val table: TableKind,
     /** Holds the partition the running system starts from. */
     val holdsInstall: Boolean,
-)
+    val isOptical: Boolean = false,
+    /** A disk image Disks attached; [image] is its file's name. */
+    val isLoop: Boolean = false,
+    val hasMedia: Boolean = true,
+    val image: String = "",
+) {
+    val canPowerOff: Boolean get() = bus == Bus.USB && !holdsInstall
+}
 
 data class Partition(
     val name: String,
@@ -62,17 +70,43 @@ data class Partition(
     val isEsp: Boolean,
     val used: Long?,
     val available: Long?,
+    /** A volume inside another one (an open LUKS volume, an LVM volume): the partition it lives in. */
+    val parent: String = "",
+    val mapping: String = "",
+    val luksVersion: Int = 0,
+    val isUnlocked: Boolean = false,
+    /** GPT attribute bits. */
+    val attrs: Long = 0,
+    /** MBR active flag. */
+    val isBoot: Boolean = false,
+    val options: MountOptions? = null,
 ) {
     val isMounted: Boolean get() = mountCount > 0
     val isProtected: Boolean get() = isInstall || isSystem
     val isWholeDisk: Boolean get() = number == 0
+    val isInner: Boolean get() = parent.isNotEmpty()
+    val isLuks: Boolean get() = fs == "luks"
 }
+
+/** Kept by pc-disksd across starts, by file system UUID. */
+data class MountOptions(val automount: Boolean, val readOnly: Boolean, val name: String)
 
 data class FreeSpace(val disk: String, val start: Long, val size: Long)
 
 /** Everything pc-disksd lists, in its order (disks by name, partitions by number). */
-data class DiskSnapshot(val disks: List<Disk>, val partitions: List<Partition>, val free: List<FreeSpace>) {
+data class DiskSnapshot(
+    val disks: List<Disk>,
+    val partitions: List<Partition>,
+    val free: List<FreeSpace>,
+    /** The file systems this system can format (by the tools it has). */
+    val formats: Set<String> = emptySet(),
+) {
     fun partitionsOf(disk: String): List<Partition> = partitions.filter { it.disk == disk }
+
+    /** Volumes stacked on a partition: logical ones inside an extended, open LUKS or LVM volumes. */
+    fun childrenOf(p: Partition): List<Partition> = partitions.filter { c ->
+        c.disk == p.disk && (c.parent == p.name || (p.isExtended && c.isLogical))
+    }
 
     fun freeOf(disk: String): List<FreeSpace> = free.filter { it.disk == disk }
 
@@ -122,13 +156,20 @@ data class DiskHealth(
     val bytesRead: Long?,
     val bytesWritten: Long?,
     val attributes: List<SmartAttribute>,
+    val isTestRunning: Boolean = false,
+    /** Percent of the running self-test still to go. */
+    val testRemaining: Int = 0,
+    val tests: List<SelfTest> = emptyList(),
 ) {
     val isNvme: Boolean get() = kind == "nvme"
 }
 
-/** The file systems Disks formats, with the wire names pc-disksd uses. */
+/** One run of the disk's self-test, newest first. */
+data class SelfTest(val kind: String, val result: String, val hours: Long?)
+
+/** The file systems Disks formats, with the wire names pc-disksd uses. LUKS is LUKS1 with ext4 inside. */
 enum class FormatKind(val wire: String) {
-    EXT4("ext4"), EXFAT("exfat"), NTFS("ntfs"), FAT32("vfat");
+    EXT4("ext4"), EXFAT("exfat"), NTFS("ntfs"), FAT32("vfat"), F2FS("f2fs"), BTRFS("btrfs"), LUKS("luks");
 
     companion object {
         private val BY_WIRE = entries.associateBy { it.wire }
@@ -139,7 +180,7 @@ enum class FormatKind(val wire: String) {
 
 /** What a long operation is doing (pc-disksd's STEP lines). */
 enum class JobStep(val wire: String) {
-    TABLE("table"), WIPE("wipe"), FORMAT("format"), TYPE("type"), WORKING("");
+    TABLE("table"), WIPE("wipe"), FORMAT("format"), TYPE("type"), ENCRYPT("encrypt"), FILESYSTEM("filesystem"), WORKING("");
 
     companion object {
         private val BY_WIRE = entries.associateBy { it.wire }
@@ -147,3 +188,30 @@ enum class JobStep(val wire: String) {
         fun fromWire(value: String?): JobStep = BY_WIRE[value] ?: WORKING
     }
 }
+
+/** How far a long job is (images, erasing with zeros). */
+data class JobProgress(val done: Long, val total: Long) {
+    val fraction: Float get() = (done.toFloat() / total.coerceAtLeast(1)).coerceIn(0f, 1f)
+}
+
+data class ResizeLimits(val min: Long, val max: Long)
+
+enum class CheckResult(val wire: String) {
+    CLEAN("clean"), FIXED("fixed"), ERRORS("errors"), ERRORS_LEFT("errors_left"), FAILED("failed");
+
+    companion object {
+        private val BY_WIRE = entries.associateBy { it.wire }
+
+        fun fromWire(value: String?): CheckResult = BY_WIRE[value] ?: FAILED
+    }
+}
+
+/** What a disk offers for power, and what Disks saved for it (-1: not set). */
+data class PowerInfo(val hasStandby: Boolean, val hasApm: Boolean, val apmLevel: Int, val standby: Int, val apm: Int)
+
+data class BenchSample(val kind: String, val offset: Long, val value: Double)
+
+data class BenchResult(val readRate: Double, val writeRate: Double, val accessMs: Double)
+
+/** How a whole disk is erased. */
+enum class EraseMode(val wire: String) { QUICK("quick"), ZEROS("zeros") }

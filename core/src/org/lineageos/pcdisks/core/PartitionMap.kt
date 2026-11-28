@@ -28,19 +28,33 @@ object PartitionMap {
     /** Small partitions (an ESP next to a 2 TB one) still get a width that can be clicked. */
     private const val MIN_SHARE = 0.04f
 
-    /** Partitions (the extended container shows through its logical ones) and free gaps, in disk order. */
+    /** The disk's own band: its partitions (an extended one as a whole) and free gaps, in disk order. */
     fun segmentsOf(disk: Disk, snapshot: DiskSnapshot): List<Segment> {
-        val parts = snapshot.partitionsOf(disk.name).filterNot { it.isExtended }.map { Segment.Part(it) }
+        val parts = snapshot.partitionsOf(disk.name).filter { !it.isLogical && !it.isInner }.map { Segment.Part(it) }
         val free = snapshot.freeOf(disk.name).map { Segment.Free(it) }
         return (parts + free).sortedBy { it.start }
     }
 
-    fun build(disk: Disk, snapshot: DiskSnapshot): List<MapCell> {
-        val segments = segmentsOf(disk, snapshot)
-        if (segments.isEmpty() || disk.size <= 0) return emptyList()
-        val shares = segments.map { maxOf(it.size.toFloat() / disk.size, MIN_SHARE) }
-        val total = shares.sum()
-        return segments.zip(shares) { segment, share -> MapCell(segment, share / total) }
+    /** The band under a segment: the logical partitions of an extended one, the volumes inside a LUKS one. */
+    fun childrenOf(segment: Segment, snapshot: DiskSnapshot): List<Segment> {
+        val p = (segment as? Segment.Part)?.partition ?: return emptyList()
+        return snapshot.childrenOf(p).sortedBy { it.start }.map { Segment.Part(it) }
+    }
+
+    /** Every segment in reading order: each one, then the band under it (keyboard order). */
+    fun flatten(disk: Disk, snapshot: DiskSnapshot): List<Segment> {
+        fun expand(segment: Segment): List<Segment> = listOf(segment) + childrenOf(segment, snapshot).flatMap(::expand)
+        return segmentsOf(disk, snapshot).flatMap(::expand)
+    }
+
+    fun build(disk: Disk, snapshot: DiskSnapshot): List<MapCell> = weigh(segmentsOf(disk, snapshot), disk.size)
+
+    /** Shares of a band within [total] bytes. */
+    fun weigh(segments: List<Segment>, total: Long): List<MapCell> {
+        if (segments.isEmpty() || total <= 0) return emptyList()
+        val shares = segments.map { maxOf(it.size.toFloat() / total, MIN_SHARE) }
+        val sum = shares.sum()
+        return segments.zip(shares) { segment, share -> MapCell(segment, share / sum) }
     }
 }
 
@@ -78,7 +92,7 @@ object Sizes {
 }
 
 /** Names of the partition types of GPT and MBR. */
-enum class PartType { ESP, MS_DATA, MS_RESERVED, WINDOWS_RECOVERY, LINUX_FS, LINUX_SWAP, LINUX_ROOT, LINUX_HOME, LINUX_LVM, LINUX_RAID, BIOS_BOOT, APPLE, CHROMEOS, EXTENDED, FAT, NTFS_EXFAT, OTHER }
+enum class PartType { LINUX_LUKS, ESP, MS_DATA, MS_RESERVED, WINDOWS_RECOVERY, LINUX_FS, LINUX_SWAP, LINUX_ROOT, LINUX_HOME, LINUX_LVM, LINUX_RAID, BIOS_BOOT, APPLE, CHROMEOS, EXTENDED, FAT, NTFS_EXFAT, OTHER }
 
 object PartTypes {
     private val GPT: Map<String, PartType> = mapOf(
@@ -93,6 +107,7 @@ object PartTypes {
         "E6D6D379-F507-44C2-A23C-238F2A3DF928" to PartType.LINUX_LVM,
         "A19D880F-05FC-4D3B-A006-743F0F84911E" to PartType.LINUX_RAID,
         "21686148-6449-6E6F-744E-656564454649" to PartType.BIOS_BOOT,
+        "CA7D7CCB-63ED-4C53-861C-1742536059CC" to PartType.LINUX_LUKS,
         "7C3457EF-0000-11AA-AA11-00306543ECAC" to PartType.APPLE,
         "48465300-0000-11AA-AA11-00306543ECAC" to PartType.APPLE,
         "FE3A2A5D-4F32-41A7-B725-ACCC3285A309" to PartType.CHROMEOS,
@@ -109,4 +124,9 @@ object PartTypes {
     )
 
     fun find(type: String): PartType? = GPT[type.uppercase(Locale.ROOT)] ?: MBR[type.lowercase(Locale.ROOT)]
+
+    /** The types the edit dialog offers, one value per name. */
+    val gptChoices: List<Pair<String, PartType>> = GPT.entries.distinctBy { it.value }.map { it.key to it.value }
+    val mbrChoices: List<Pair<String, PartType>> = listOf("0x83", "0x82", "0x8e", "0xfd", "0x07", "0x0c", "0x27", "0xef")
+        .map { it to MBR.getValue(it) }
 }

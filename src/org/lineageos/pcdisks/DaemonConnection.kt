@@ -4,6 +4,7 @@ import android.net.LocalSocket
 import android.net.LocalSocketAddress
 import android.os.SystemProperties
 import java.io.Closeable
+import java.io.FileDescriptor
 import java.io.IOException
 import org.lineageos.pcdisks.core.DisksClient
 import org.lineageos.pcdisks.core.Transport
@@ -17,6 +18,19 @@ class LocalSocketTransport(private val socket: LocalSocket) : Transport, Closeab
         socket.outputStream.flush()
     }
 
+    /**
+     * LocalSocket attaches the pending descriptors to every write until they are cleared, so they go with this
+     * line's single write and are dropped right after (as PcInstaller does).
+     */
+    override fun sendWithFile(line: String, file: FileDescriptor) {
+        socket.setFileDescriptorsForSend(arrayOf(file))
+        try {
+            send(line)
+        } finally {
+            socket.setFileDescriptorsForSend(null)
+        }
+    }
+
     override fun readLine(): String? = reader.readLine()
 
     override fun close() = socket.close()
@@ -28,9 +42,13 @@ object DaemonConnection {
     private const val TRIES = 25
     private const val WAIT_MS = 200L
 
-    /** Runs block with a connected client; null when the service cannot be reached. */
-    fun <T> withClient(block: (DisksClient) -> T): T? {
+    /**
+     * Runs block with a connected client; null when the service cannot be reached. onOpen gets the connection,
+     * which a long job closes to stop pc-disksd (it stops when the app hangs up).
+     */
+    fun <T> withClient(onOpen: (Closeable) -> Unit = {}, block: (DisksClient) -> T): T? {
         val transport = connect() ?: return null
+        onOpen(transport)
         return transport.use { block(DisksClient(it)) }
     }
 

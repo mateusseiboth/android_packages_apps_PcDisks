@@ -51,6 +51,7 @@ import org.lineageos.pcdisks.DisksViewModel
 import org.lineageos.pcdisks.R
 import org.lineageos.pcdisks.errorText
 import org.lineageos.pcdisks.core.Disk
+import org.lineageos.pcdisks.core.EraseMode
 import org.lineageos.pcdisks.core.DisksCommand
 import org.lineageos.pcdisks.core.FormatKind
 import org.lineageos.pcdisks.core.FreeSpace
@@ -67,7 +68,20 @@ private val DIALOGS: Map<Class<out DisksDialog>, @Composable (DisksViewModel, Di
     DisksDialog.Format::class.java to { vm, d -> FormatDialog(vm, (d as DisksDialog.Format).partition) },
     DisksDialog.Label::class.java to { vm, d -> LabelDialog(vm, (d as DisksDialog.Label).partition) },
     DisksDialog.Create::class.java to { vm, d -> CreateDialog(vm, (d as DisksDialog.Create).free) },
-    DisksDialog.NewTable::class.java to { vm, d -> NewTableDialog(vm, (d as DisksDialog.NewTable).disk) },
+    DisksDialog.EraseDisk::class.java to { vm, d -> EraseDiskDialog(vm, (d as DisksDialog.EraseDisk).disk) },
+    DisksDialog.EditPartition::class.java to { vm, d -> EditPartitionDialog(vm, (d as DisksDialog.EditPartition).partition) },
+    DisksDialog.Resize::class.java to { vm, d -> ResizeDialog(vm, (d as DisksDialog.Resize).partition) },
+    DisksDialog.CheckDone::class.java to { vm, d -> CheckDoneDialog(vm, d as DisksDialog.CheckDone) },
+    DisksDialog.Ownership::class.java to { vm, d -> OwnershipDialog(vm, (d as DisksDialog.Ownership).partition) },
+    DisksDialog.Options::class.java to { vm, d -> OptionsDialog(vm, (d as DisksDialog.Options).partition) },
+    DisksDialog.Unlock::class.java to { vm, d -> UnlockDialog(vm, (d as DisksDialog.Unlock).partition) },
+    DisksDialog.ChangePassphrase::class.java to { vm, d -> PassphraseDialog(vm, (d as DisksDialog.ChangePassphrase).partition) },
+    DisksDialog.ConfirmRestore::class.java to { vm, d -> ConfirmRestoreDialog(vm, d as DisksDialog.ConfirmRestore) },
+    DisksDialog.Benchmark::class.java to { vm, d -> BenchmarkDialog(vm, (d as DisksDialog.Benchmark).target) },
+    DisksDialog.Power::class.java to { vm, d -> PowerDialog(vm, (d as DisksDialog.Power).disk) },
+    DisksDialog.ConfirmPowerOff::class.java to { vm, d -> ConfirmPowerOffDialog(vm, (d as DisksDialog.ConfirmPowerOff).disk) },
+    DisksDialog.AttachImage::class.java to { vm, _ -> AttachImageDialog(vm) },
+    DisksDialog.ConfirmRepair::class.java to { vm, d -> ConfirmRepairDialog(vm, (d as DisksDialog.ConfirmRepair).partition) },
     DisksDialog.ConfirmDelete::class.java to { vm, d -> ConfirmDeleteDialog(vm, (d as DisksDialog.ConfirmDelete).partition) },
     DisksDialog.Shortcuts::class.java to { vm, _ -> ShortcutsDialog(vm) },
 )
@@ -81,7 +95,7 @@ fun DisksDialogs(vm: DisksViewModel) {
 // Pieces.
 
 @Composable
-private fun DangerConfirm(text: Int, enabled: Boolean = true, onClick: () -> Unit) {
+internal fun DangerConfirm(text: Int, enabled: Boolean = true, onClick: () -> Unit) {
     Button(
         onClick = onClick, enabled = enabled,
         colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error, contentColor = MaterialTheme.colorScheme.onError),
@@ -89,13 +103,13 @@ private fun DangerConfirm(text: Int, enabled: Boolean = true, onClick: () -> Uni
 }
 
 @Composable
-private fun CancelButton(vm: DisksViewModel) {
-    TextButton(onClick = { vm.dialog = null }) { Text(stringResource(R.string.action_cancel)) }
+internal fun CancelButton(vm: DisksViewModel) {
+    TextButton(onClick = { vm.closeDialog() }) { Text(stringResource(R.string.action_cancel)) }
 }
 
 /** The red box that says what will be erased. */
 @Composable
-private fun EraseWarning(text: String, warnings: List<Warning>) {
+internal fun EraseWarning(text: String, warnings: List<Warning>) {
     Surface(shape = RoundedCornerShape(12.dp), color = MaterialTheme.colorScheme.errorContainer, modifier = Modifier.fillMaxWidth()) {
         Row(Modifier.padding(14.dp)) {
             Icon(Icons.Filled.Warning, contentDescription = null, tint = MaterialTheme.colorScheme.onErrorContainer, modifier = Modifier.size(22.dp))
@@ -111,9 +125,9 @@ private fun EraseWarning(text: String, warnings: List<Warning>) {
 }
 
 @Composable
-private fun FormatChoices(selected: FormatKind, onSelect: (FormatKind) -> Unit) {
+private fun FormatChoices(kinds: List<FormatKind>, selected: FormatKind, onSelect: (FormatKind) -> Unit) {
     Column {
-        FormatKind.entries.forEach { kind ->
+        kinds.forEach { kind ->
             Row(
                 Modifier.fillMaxWidth().clickable { onSelect(kind) }.padding(vertical = 2.dp),
                 verticalAlignment = Alignment.CenterVertically,
@@ -152,17 +166,29 @@ private fun defaultFormat(disk: Disk?, p: Partition?): FormatKind =
 
 // Format.
 
+/** The formats the system has tools for; LUKS (with ext4 inside) only for an existing partition. */
+private fun availableFormats(vm: DisksViewModel, withLuks: Boolean): List<FormatKind> = FormatKind.entries.filter { kind ->
+    kind.wire in vm.snapshot.formats || (kind == FormatKind.LUKS && withLuks && FormatKind.EXT4.wire in vm.snapshot.formats)
+}
+
+/** A LUKS volume is labeled through the ext4 inside it. */
+private fun labelFs(kind: FormatKind): String = kind.wire.takeUnless { kind == FormatKind.LUKS } ?: FormatKind.EXT4.wire
+
 @Composable
 private fun FormatDialog(vm: DisksViewModel, p: Partition) {
     val context = LocalContext.current
     val locale = currentLocale()
     val disk = vm.diskOf(p) ?: return
-    var kind by remember { mutableStateOf(defaultFormat(disk, p)) }
+    val kinds = availableFormats(vm, withLuks = !p.isInner)
+    var kind by remember { mutableStateOf(defaultFormat(disk, p).takeIf { it in kinds } ?: kinds.firstOrNull() ?: FormatKind.EXT4) }
     var label by remember { mutableStateOf(p.label) }
-    val isValid = LabelRules.check(kind.wire, label) == null
-    val submit = { if (isValid) vm.format(p, kind, label) }
+    var passphrase by remember { mutableStateOf("") }
+    var again by remember { mutableStateOf("") }
+    val needsPassphrase = kind == FormatKind.LUKS
+    val isValid = LabelRules.check(labelFs(kind), label) == null && (!needsPassphrase || (passphrase.isNotEmpty() && passphrase == again))
+    val submit = { if (isValid) vm.format(p, kind, label, passphrase) }
     AlertDialog(
-        onDismissRequest = { vm.dialog = null },
+        onDismissRequest = { vm.closeDialog() },
         title = { Text(stringResource(R.string.format_title, partitionTitle(context, p))) },
         text = {
             Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -170,8 +196,9 @@ private fun FormatDialog(vm: DisksViewModel, p: Partition) {
                     stringResource(R.string.format_warning, partitionFullName(context, p, locale), diskFullName(context, disk)),
                     Warnings.forPartition(p, disk),
                 )
-                FormatChoices(kind) { kind = it }
-                LabelField(kind.wire, label, { label = it }, submit)
+                FormatChoices(kinds, kind) { kind = it }
+                LabelField(labelFs(kind), label, { label = it }, submit)
+                if (needsPassphrase) PassphraseFields(passphrase, again, { passphrase = it }, { again = it })
             }
         },
         confirmButton = { DangerConfirm(R.string.action_format, isValid) { submit() } },
@@ -190,7 +217,7 @@ private fun LabelDialog(vm: DisksViewModel, p: Partition) {
     val submit = { if (isValid) vm.setLabel(p, label) }
     LaunchedEffect(Unit) { runCatching { focus.requestFocus() } }
     AlertDialog(
-        onDismissRequest = { vm.dialog = null },
+        onDismissRequest = { vm.closeDialog() },
         title = { Text(stringResource(R.string.label_title)) },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -223,7 +250,7 @@ private fun CreateDialog(vm: DisksViewModel, free: FreeSpace) {
     val isValid = isSizeValid && LabelRules.check(kind.wire, label) == null
     val submit = { if (isValid) size?.let { vm.create(free, it, kind, label) } }
     AlertDialog(
-        onDismissRequest = { vm.dialog = null },
+        onDismissRequest = { vm.closeDialog() },
         title = { Text(stringResource(R.string.create_title)) },
         text = {
             Column(Modifier.verticalScroll(rememberScrollState()).widthIn(min = 420.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -247,7 +274,7 @@ private fun CreateDialog(vm: DisksViewModel, free: FreeSpace) {
                     value = ((size ?: 0L).toFloat() / free.size).coerceIn(0f, 1f),
                     onValueChange = { amount = formatAmount((it * free.size).toLong(), unit) },
                 )
-                FormatChoices(kind) { kind = it }
+                FormatChoices(availableFormats(vm, withLuks = false), kind) { kind = it }
                 LabelField(kind.wire, label, { label = it }, submit)
             }
         },
@@ -259,34 +286,50 @@ private fun CreateDialog(vm: DisksViewModel, free: FreeSpace) {
 // New table.
 
 /** MBR addresses at most 2^32 blocks. */
-private fun fitsMbr(disk: Disk): Boolean = disk.size / maxOf(disk.blockSize, 512) < (1L shl 32)
+internal fun fitsMbr(disk: Disk): Boolean = disk.size / maxOf(disk.blockSize, 512) < (1L shl 32)
 
-private val TABLE_HINTS: Map<TableKind, Int> = mapOf(TableKind.GPT to R.string.table_hint_gpt, TableKind.MBR to R.string.table_hint_mbr)
+private val TABLE_HINTS: Map<TableKind, Int> = mapOf(
+    TableKind.GPT to R.string.table_hint_gpt, TableKind.MBR to R.string.table_hint_mbr, TableKind.NONE to R.string.table_hint_none,
+)
+
+private val ERASE_HINTS: Map<EraseMode, Pair<Int, Int>> = mapOf(
+    EraseMode.QUICK to (R.string.erase_quick to R.string.erase_quick_hint),
+    EraseMode.ZEROS to (R.string.erase_zeros to R.string.erase_zeros_hint),
+)
 
 @Composable
-private fun NewTableDialog(vm: DisksViewModel, name: String) {
+private fun <T> ChoiceRow(value: T, selected: T, title: String, hint: String, enabled: Boolean = true, onSelect: (T) -> Unit) {
+    Row(Modifier.fillMaxWidth().clickable(enabled = enabled) { onSelect(value) }, verticalAlignment = Alignment.CenterVertically) {
+        RadioButton(selected = value == selected, onClick = { onSelect(value) }, enabled = enabled)
+        Column {
+            Text(title, style = MaterialTheme.typography.bodyLarge)
+            Text(hint, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+    }
+}
+
+/** Format disk: erase quickly or with zeros, then GPT, MBR or no table. */
+@Composable
+private fun EraseDiskDialog(vm: DisksViewModel, name: String) {
     val context = LocalContext.current
     val disk = vm.snapshot.disk(name) ?: return
-    var kind by remember { mutableStateOf(TableKind.GPT) }
+    var mode by remember { mutableStateOf(EraseMode.QUICK) }
+    var table by remember { mutableStateOf(TableKind.GPT) }
     AlertDialog(
-        onDismissRequest = { vm.dialog = null },
-        title = { Text(stringResource(R.string.table_title)) },
+        onDismissRequest = { vm.closeDialog() },
+        title = { Text(stringResource(R.string.erase_title, diskTitle(context, disk))) },
         text = {
-            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 EraseWarning(stringResource(R.string.table_warning, diskFullName(context, disk)), Warnings.forDisk(disk, vm.snapshot))
-                TABLE_HINTS.forEach { (table, hint) ->
-                    val enabled = table != TableKind.MBR || fitsMbr(disk)
-                    Row(Modifier.fillMaxWidth().clickable(enabled = enabled) { kind = table }, verticalAlignment = Alignment.CenterVertically) {
-                        RadioButton(selected = kind == table, onClick = { kind = table }, enabled = enabled)
-                        Column {
-                            Text(stringResource(TABLE_NAMES.getValue(table)), style = MaterialTheme.typography.bodyLarge)
-                            Text(stringResource(hint), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                        }
-                    }
+                Text(stringResource(R.string.erase_how), style = MaterialTheme.typography.titleSmall)
+                ERASE_HINTS.forEach { (value, texts) -> ChoiceRow(value, mode, stringResource(texts.first), stringResource(texts.second)) { mode = it } }
+                Text(stringResource(R.string.erase_table), style = MaterialTheme.typography.titleSmall)
+                TABLE_HINTS.forEach { (value, hint) ->
+                    ChoiceRow(value, table, stringResource(TABLE_NAMES.getValue(value)), stringResource(hint), value != TableKind.MBR || fitsMbr(disk)) { table = it }
                 }
             }
         },
-        confirmButton = { DangerConfirm(R.string.action_erase_disk) { vm.createTable(name, kind) } },
+        confirmButton = { DangerConfirm(R.string.action_erase_disk) { vm.erase(name, mode, table) } },
         dismissButton = { CancelButton(vm) },
     )
 }
@@ -298,7 +341,7 @@ private fun ConfirmDeleteDialog(vm: DisksViewModel, p: Partition) {
     val context = LocalContext.current
     val disk = vm.diskOf(p) ?: return
     AlertDialog(
-        onDismissRequest = { vm.dialog = null },
+        onDismissRequest = { vm.closeDialog() },
         title = { Text(stringResource(R.string.delete_title)) },
         text = {
             EraseWarning(
@@ -327,7 +370,7 @@ private val COMMAND_NAMES: Map<DisksCommand, Int> = mapOf(
 @Composable
 private fun ShortcutsDialog(vm: DisksViewModel) {
     AlertDialog(
-        onDismissRequest = { vm.dialog = null },
+        onDismissRequest = { vm.closeDialog() },
         title = { Text(stringResource(R.string.action_shortcuts)) },
         text = {
             Column(Modifier.heightIn(max = 480.dp).verticalScroll(rememberScrollState())) {
@@ -339,6 +382,6 @@ private fun ShortcutsDialog(vm: DisksViewModel) {
                 }
             }
         },
-        confirmButton = { TextButton(onClick = { vm.dialog = null }) { Text(stringResource(R.string.action_close)) } },
+        confirmButton = { TextButton(onClick = { vm.closeDialog() }) { Text(stringResource(R.string.action_close)) } },
     )
 }
