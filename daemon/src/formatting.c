@@ -135,17 +135,41 @@ static void build_ntfs(const struct sys_env *env, const struct partition_info *p
 	add_arg(c, dev);
 }
 
+/* FAT32 needs at least 65525 clusters. newfs_msdos uses 16 KiB clusters whatever the size, which
+ * leaves a 100 to 600 MiB EFI partition with too few, and the format fails (#1). The cluster size
+ * follows Microsoft's own table instead: 512 bytes up to 260 MiB, then 4, 8, 16 and 32 KiB. */
+static const struct {
+	unsigned long long up_to;
+	const char *bytes;
+} FAT32_CLUSTERS[] = {
+	{ 260ull << 20, "512" }, { 8ull << 30, "4096" }, { 16ull << 30, "8192" },
+	{ 32ull << 30, "16384" }, { ~0ull, "32768" },
+};
+
+static const char *fat32_cluster_bytes(unsigned long long size)
+{
+	size_t i = 0;
+	while (size > FAT32_CLUSTERS[i].up_to)
+		i++;
+	return FAT32_CLUSTERS[i].bytes;
+}
+
 /* FAT32 below 64 MiB is not valid; small partitions get FAT16, as other systems do. */
 static void build_fat(const struct sys_env *env, const struct partition_info *p, const char *dev, const char *label,
 		      struct tool_call *c)
 {
 	size_t n = 0;
+	int fat32 = p->size >= FAT32_MIN_BYTES;
 	for (; label[n] && n < FAT_LABEL_MAX; n++)
 		c->fat_label[n] = (char)(label[n] >= 'a' && label[n] <= 'z' ? label[n] - 32 : label[n]);
 	c->fat_label[n] = 0;
 	add_arg(c, env->newfs_msdos);
 	add_arg(c, "-F");
-	add_arg(c, p->size >= FAT32_MIN_BYTES ? "32" : "16");
+	add_arg(c, fat32 ? "32" : "16");
+	if (fat32) {
+		add_arg(c, "-b");
+		add_arg(c, fat32_cluster_bytes(p->size));
+	}
 	add_arg(c, "-A");
 	add_arg(c, "-O");
 	add_arg(c, "android");
