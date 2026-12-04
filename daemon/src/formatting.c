@@ -110,6 +110,10 @@ static void build_ext4(const struct sys_env *env, const struct partition_info *p
 	add_arg(c, "ext4");
 	add_arg(c, "-E");
 	add_arg(c, LINUX_OWNER);
+	/* fs-verity: Android installs and updates apps with verified files (the Play Store's too, #123), and an
+	 * ext4 without the feature answers "Operation not supported" when Android's data is on it. */
+	add_arg(c, "-O");
+	add_arg(c, "verity");
 	add_label(c, "-L", label);
 	add_arg(c, dev);
 }
