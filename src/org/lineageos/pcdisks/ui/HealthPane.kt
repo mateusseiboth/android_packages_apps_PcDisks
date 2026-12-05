@@ -187,16 +187,17 @@ private fun HealthDetails(vm: DisksViewModel, h: DiskHealth) {
     val (title, hint) = HEALTH_TEXTS.getValue(h.status)
     StatusCard(h.status, title, hint)
     StatTiles(h)
-    SelfTests(vm, h)
-    DetailsCard {
-        InfoRows(
-            listOfNotNull(
-                (R.string.row_model to h.model).takeIf { h.model.isNotBlank() },
-                (R.string.row_serial to h.serial).takeIf { h.serial.isNotBlank() },
-                (R.string.row_firmware to h.firmware).takeIf { h.firmware.isNotBlank() },
-            ),
-        )
-    }
+    SplitPane(left = { SelfTests(vm, h) }, right = {
+        DetailsCard {
+            InfoRows(
+                listOfNotNull(
+                    (R.string.row_model to h.model).takeIf { h.model.isNotBlank() },
+                    (R.string.row_serial to h.serial).takeIf { h.serial.isNotBlank() },
+                    (R.string.row_firmware to h.firmware).takeIf { h.firmware.isNotBlank() },
+                ),
+            )
+        }
+    })
     if (h.attributes.isNotEmpty()) AttributeTable(h.attributes)
 }
 
@@ -224,9 +225,7 @@ private fun StatTiles(h: DiskHealth) {
         h.bytesRead?.let { Stat(R.string.stat_read, Icons.Outlined.Download, formatSize(context, it, locale)) },
         h.bytesWritten?.let { Stat(R.string.stat_written, Icons.Outlined.Upload, formatSize(context, it, locale)) },
     )
-    FlowRow(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        tiles.forEach { StatTile(it) }
-    }
+    CardGrid(minCell = 196.dp, items = tiles.map<Stat, @Composable () -> Unit> { stat -> { StatTile(stat) } })
 }
 
 /** A number of the disk: its name, an icon and the value. */
@@ -234,7 +233,7 @@ private class Stat(val label: Int, val icon: ImageVector, val value: String)
 
 @Composable
 private fun StatTile(stat: Stat) {
-    Surface(shape = RoundedCornerShape(20.dp), color = MaterialTheme.colorScheme.surfaceContainerLow, modifier = Modifier.width(196.dp)) {
+    Surface(shape = RoundedCornerShape(20.dp), color = MaterialTheme.colorScheme.surfaceContainerLow, modifier = Modifier.fillMaxWidth()) {
         Column(Modifier.padding(18.dp)) {
             IconBadge(stat.icon, size = 36.dp)
             Spacer(Modifier.height(12.dp))

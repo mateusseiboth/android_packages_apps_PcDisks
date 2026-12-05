@@ -91,7 +91,6 @@ import org.lineageos.pcdisks.core.TableKind
 
 private val CELL_SHAPE = RoundedCornerShape(12.dp)
 private const val BAND_HEIGHT = 72
-private val PANE_MAX_WIDTH = 1040.dp
 
 @Composable
 fun PartitionsView(vm: DisksViewModel, disk: Disk) {
@@ -101,16 +100,14 @@ fun PartitionsView(vm: DisksViewModel, disk: Disk) {
     }
 }
 
-/** A scrolling pane whose content stays in a centered column, so a wide window is not one stretched line. */
+/** A scrolling pane that uses the whole window; wide content splits into side by side blocks. */
 @Composable
 fun PaneColumn(content: @Composable ColumnScope.() -> Unit) {
-    Box(Modifier.fillMaxSize().verticalScroll(rememberScrollState()), contentAlignment = Alignment.TopCenter) {
-        Column(
-            Modifier.widthIn(max = PANE_MAX_WIDTH).fillMaxWidth().padding(24.dp),
-            verticalArrangement = Arrangement.spacedBy(20.dp),
-            content = content,
-        )
-    }
+    Column(
+        Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(24.dp),
+        verticalArrangement = Arrangement.spacedBy(20.dp),
+        content = content,
+    )
 }
 
 /** What the pane shows under the summary: no media, no table, or the volumes. */
@@ -329,23 +326,27 @@ fun CardHeader(icon: ImageVector, title: String, subtitle: String? = null, trail
 @Composable
 private fun PartitionDetails(vm: DisksViewModel, disk: Disk, p: Partition) {
     val context = LocalContext.current
-    DetailsCard {
-        CardHeader(
-            partitionIcon(p),
-            partitionTitle(context, p),
-            stringResource(R.string.partition_subtitle, p.name, contentName(context, p), sizeText(p.size)),
-        ) {
-            if (p.isProtected) InfoChip(stringResource(R.string.badge_system), Icons.Filled.Lock)
+    SplitPane(leftWeight = 1.6f, rightWeight = 1f, left = {
+        DetailsCard {
+            CardHeader(
+                partitionIcon(p),
+                partitionTitle(context, p),
+                stringResource(R.string.partition_subtitle, p.name, contentName(context, p), sizeText(p.size)),
+            ) {
+                if (p.isProtected) InfoChip(stringResource(R.string.badge_system), Icons.Filled.Lock)
+            }
+            UsageBar(p)
+            Spacer(Modifier.height(8.dp))
+            InfoRows(partitionRows(vm, p))
+            MountRow(vm, p)
         }
-        UsageBar(p)
-        Spacer(Modifier.height(8.dp))
-        InfoRows(partitionRows(vm, p))
-        MountRow(vm, p)
-        Spacer(Modifier.height(12.dp))
-        VolumeActionBar(vm, p)
-        blockerLine(vm, p)?.let { BlockerLine(it) }
-        if (disk.table == TableKind.MBR && p.isLogical) BlockerLine(Blocker.LOGICAL)
-    }
+    }, right = {
+        DetailsCard {
+            VolumeActionBar(vm, p)
+            blockerLine(vm, p)?.let { BlockerLine(it) }
+            if (disk.table == TableKind.MBR && p.isLogical) BlockerLine(Blocker.LOGICAL)
+        }
+    })
 }
 
 /** Why the changes are greyed out, when it is the same reason for all of them. */

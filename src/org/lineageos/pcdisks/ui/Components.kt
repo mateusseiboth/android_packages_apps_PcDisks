@@ -4,6 +4,7 @@ import androidx.compose.animation.animateColorAsState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -136,5 +137,45 @@ fun Banner(icon: ImageVector, text: String, container: Color = MaterialTheme.col
         Icon(icon, contentDescription = null, tint = content, modifier = Modifier.size(18.dp))
         Spacer(Modifier.width(10.dp))
         Text(text, style = MaterialTheme.typography.bodyMedium, color = content)
+    }
+}
+
+/** From this width a pane lays its cards side by side instead of stacking them. */
+val WIDE_PANE = 820.dp
+private val GRID_GAP = 16.dp
+
+/** Two blocks side by side when the pane is wide, stacked when it is narrow. */
+@Composable
+fun SplitPane(
+    leftWeight: Float = 1f,
+    rightWeight: Float = 1f,
+    left: @Composable () -> Unit,
+    right: @Composable () -> Unit,
+) {
+    BoxWithConstraints(Modifier.fillMaxWidth()) {
+        if (maxWidth < WIDE_PANE) {
+            Column(verticalArrangement = Arrangement.spacedBy(20.dp)) { left(); right() }
+            return@BoxWithConstraints
+        }
+        Row(horizontalArrangement = Arrangement.spacedBy(20.dp)) {
+            Box(Modifier.weight(leftWeight)) { left() }
+            Box(Modifier.weight(rightWeight)) { right() }
+        }
+    }
+}
+
+/** Cards in a grid that grows to as many columns as the width allows, each at least minCell wide. */
+@Composable
+fun CardGrid(minCell: Dp, items: List<@Composable () -> Unit>) {
+    BoxWithConstraints(Modifier.fillMaxWidth()) {
+        val columns = ((maxWidth + GRID_GAP) / (minCell + GRID_GAP)).toInt().coerceAtLeast(1)
+        Column(verticalArrangement = Arrangement.spacedBy(GRID_GAP)) {
+            items.chunked(columns).forEach { row ->
+                Row(horizontalArrangement = Arrangement.spacedBy(GRID_GAP)) {
+                    row.forEach { item -> Box(Modifier.weight(1f)) { item() } }
+                    repeat(columns - row.size) { Spacer(Modifier.weight(1f)) }
+                }
+            }
+        }
     }
 }
