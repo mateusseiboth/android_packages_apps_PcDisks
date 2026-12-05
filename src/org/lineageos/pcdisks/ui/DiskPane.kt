@@ -9,6 +9,7 @@ import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
@@ -79,15 +80,25 @@ import org.lineageos.pcdisks.core.TableKind
 private val CARD_SHAPE = RoundedCornerShape(16.dp)
 private val CELL_SHAPE = RoundedCornerShape(6.dp)
 private const val BAND_HEIGHT = 64
+private val PANE_MAX_WIDTH = 1040.dp
 
 @Composable
 fun PartitionsView(vm: DisksViewModel, disk: Disk) {
-    Column(
-        Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(24.dp),
-        verticalArrangement = Arrangement.spacedBy(20.dp),
-    ) {
+    PaneColumn {
         DiskSummary(vm, disk)
         DISK_BODIES.first { (applies, _) -> applies(vm, disk) }.second(vm, disk)
+    }
+}
+
+/** A scrolling pane whose content stays in a centered column, so a wide window is not one stretched line. */
+@Composable
+fun PaneColumn(content: @Composable ColumnScope.() -> Unit) {
+    Box(Modifier.fillMaxSize().verticalScroll(rememberScrollState()), contentAlignment = Alignment.TopCenter) {
+        Column(
+            Modifier.widthIn(max = PANE_MAX_WIDTH).fillMaxWidth().padding(24.dp),
+            verticalArrangement = Arrangement.spacedBy(20.dp),
+            content = content,
+        )
     }
 }
 
