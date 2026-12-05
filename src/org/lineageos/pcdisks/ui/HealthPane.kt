@@ -1,5 +1,6 @@
 package org.lineageos.pcdisks.ui
 
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -9,6 +10,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -17,7 +19,26 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Error
 import androidx.compose.material.icons.automirrored.filled.HelpOutline
+import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Warning
+import androidx.compose.material.icons.automirrored.outlined.ListAlt
+import androidx.compose.material.icons.outlined.BatteryStd
+import androidx.compose.material.icons.outlined.Cable
+import androidx.compose.material.icons.outlined.CheckCircle
+import androidx.compose.material.icons.outlined.Download
+import androidx.compose.material.icons.outlined.ErrorOutline
+import androidx.compose.material.icons.outlined.FactCheck
+import androidx.compose.material.icons.outlined.History
+import androidx.compose.material.icons.outlined.HourglassEmpty
+import androidx.compose.material.icons.outlined.Inventory2
+import androidx.compose.material.icons.outlined.PowerOff
+import androidx.compose.material.icons.outlined.PowerSettingsNew
+import androidx.compose.material.icons.outlined.ReportProblem
+import androidx.compose.material.icons.outlined.Schedule
+import androidx.compose.material.icons.outlined.SwapHoriz
+import androidx.compose.material.icons.outlined.TableRows
+import androidx.compose.material.icons.outlined.Thermostat
+import androidx.compose.material.icons.outlined.Upload
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -32,6 +53,8 @@ import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.TextButton
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
@@ -81,14 +104,16 @@ private fun SelfTests(vm: DisksViewModel, h: DiskHealth) {
     val disk = LocalDisk.current
     val context = LocalContext.current
     DetailsCard {
-        Text(stringResource(R.string.self_tests_title), style = MaterialTheme.typography.titleMedium)
+        CardHeader(Icons.Outlined.FactCheck, stringResource(R.string.self_tests_title))
         if (h.isTestRunning) {
             Text(stringResource(R.string.test_in_progress, 100 - h.testRemaining), style = MaterialTheme.typography.bodyMedium)
-            LinearProgressIndicator(progress = { (100 - h.testRemaining) / 100f }, modifier = Modifier.fillMaxWidth())
+            LinearProgressIndicator(progress = { (100 - h.testRemaining) / 100f }, modifier = Modifier.fillMaxWidth().height(8.dp).clip(PillShape))
         }
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
             TEST_KINDS.forEach { (kind, name) ->
                 FilledTonalButton(onClick = { vm.selfTest(disk.name, kind) }, enabled = vm.job == null && !h.isTestRunning) {
+                    Icon(Icons.Filled.PlayArrow, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(Modifier.width(8.dp))
                     Text(stringResource(R.string.test_start, stringResource(name)))
                 }
             }
@@ -98,30 +123,60 @@ private fun SelfTests(vm: DisksViewModel, h: DiskHealth) {
             val name = TEST_NAMES[t.kind]?.let(context::getString) ?: context.getString(R.string.test_other)
             val result = TEST_RESULTS[t.result]?.let(context::getString) ?: t.result
             val hours = t.hours?.let { context.resources.getQuantityString(R.plurals.value_hours, it.toInt(), it.toInt()) }.orEmpty()
-            Text(stringResource(R.string.test_line, name, result, hours), style = MaterialTheme.typography.bodyMedium)
+            TestLine(t.result, stringResource(R.string.test_line, name, result, hours))
         }
     }
 }
 
+/** The look of a self-test result: passed in the primary color, failed in the error color, the rest quiet. */
+@Composable
+private fun TestLine(result: String, text: String) {
+    val colors = MaterialTheme.colorScheme
+    val (icon, tint) = mapOf(
+        "passed" to (Icons.Outlined.CheckCircle to colors.primary),
+        "failed" to (Icons.Outlined.ErrorOutline to colors.error),
+    )[result] ?: (Icons.Outlined.History to colors.onSurfaceVariant)
+    Row(Modifier.padding(vertical = 2.dp), verticalAlignment = Alignment.CenterVertically) {
+        Icon(icon, contentDescription = null, tint = tint, modifier = Modifier.size(18.dp))
+        Spacer(Modifier.width(10.dp))
+        Text(text, style = MaterialTheme.typography.bodyMedium)
+    }
+}
+
 private val HEALTH_VIEWS: Map<Class<out HealthState>, @Composable (HealthState) -> Unit> = mapOf(
-    HealthState.Loading::class.java to { _ ->
-        Box(Modifier.fillMaxWidth().padding(48.dp), contentAlignment = Alignment.Center) { CircularProgressIndicator() }
-    },
+    HealthState.Loading::class.java to { _ -> LoadingState(R.string.health_loading) },
     HealthState.Unavailable::class.java to { _ ->
         StatusCard(HealthStatus.UNKNOWN, R.string.health_not_available, R.string.health_not_available_hint)
     },
     HealthState.Ready::class.java to { state -> HealthDetails(LocalDisksViewModel.current, (state as HealthState.Ready).health) },
 )
 
+/** The colors of the status card: container, content, and the icon's square. */
+private data class StatusTone(val container: Color, val content: Color, val badge: Color, val onBadge: Color)
+
+@Composable
+private fun statusTone(status: HealthStatus): StatusTone {
+    val c = MaterialTheme.colorScheme
+    return mapOf(
+        HealthStatus.GOOD to StatusTone(c.primaryContainer, c.onPrimaryContainer, c.primary, c.onPrimary),
+        HealthStatus.WARNING to StatusTone(c.tertiaryContainer, c.onTertiaryContainer, c.tertiary, c.onTertiary),
+        HealthStatus.FAILING to StatusTone(c.errorContainer, c.onErrorContainer, c.error, c.onError),
+        HealthStatus.UNKNOWN to StatusTone(c.surfaceContainerHigh, c.onSurface, c.secondaryContainer, c.onSecondaryContainer),
+    ).getValue(status)
+}
+
+/** The verdict, large: a card in the status's tone with its icon in a square. */
 @Composable
 private fun StatusCard(status: HealthStatus, title: Int, hint: Int) {
-    DetailsCard {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Icon(STATUS_ICONS.getValue(status), contentDescription = null, tint = healthColor(status), modifier = Modifier.size(44.dp))
-            Spacer(Modifier.width(16.dp))
+    val tone = statusTone(status)
+    Surface(shape = PanelShape, color = tone.container, contentColor = tone.content, modifier = Modifier.fillMaxWidth()) {
+        Row(Modifier.padding(24.dp), verticalAlignment = Alignment.CenterVertically) {
+            IconBadge(STATUS_ICONS.getValue(status), size = 64.dp, shape = RoundedCornerShape(20.dp), container = tone.badge, content = tone.onBadge)
+            Spacer(Modifier.width(20.dp))
             Column {
-                Text(stringResource(title), style = MaterialTheme.typography.titleLarge)
-                Text(stringResource(hint), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Text(stringResource(title), style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.SemiBold)
+                Spacer(Modifier.height(2.dp))
+                Text(stringResource(hint), style = MaterialTheme.typography.bodyLarge, color = tone.content.copy(alpha = 0.85f))
             }
         }
     }
@@ -152,33 +207,40 @@ private fun StatTiles(h: DiskHealth) {
     val context = LocalContext.current
     val locale = currentLocale()
     val tiles = listOfNotNull(
-        h.temperature?.let { R.string.stat_temperature to context.getString(R.string.value_celsius, it) },
-        h.powerOnHours?.let { R.string.stat_power_on to context.resources.getQuantityString(R.plurals.value_hours, it.toInt(), it.toInt()) },
-        h.lifeUsed?.let { R.string.stat_life_used to context.getString(R.string.value_percent, it) },
-        h.availableSpare?.let { R.string.stat_spare to context.getString(R.string.value_percent, it) },
-        h.reallocated?.let { R.string.stat_reallocated to it.toString() },
-        h.pending?.let { R.string.stat_pending to it.toString() },
-        h.uncorrectable?.let { R.string.stat_uncorrectable to it.toString() },
-        h.crcErrors?.let { R.string.stat_crc to it.toString() },
-        h.mediaErrors?.let { R.string.stat_media_errors to it.toString() },
-        h.errorEntries?.let { R.string.stat_error_log to it.toString() },
-        h.unsafeShutdowns?.let { R.string.stat_unsafe_shutdowns to it.toString() },
-        h.powerCycles?.let { R.string.stat_power_cycles to it.toString() },
-        h.bytesRead?.let { R.string.stat_read to formatSize(context, it, locale) },
-        h.bytesWritten?.let { R.string.stat_written to formatSize(context, it, locale) },
+        h.temperature?.let { Stat(R.string.stat_temperature, Icons.Outlined.Thermostat, context.getString(R.string.value_celsius, it)) },
+        h.powerOnHours?.let {
+            Stat(R.string.stat_power_on, Icons.Outlined.Schedule, context.resources.getQuantityString(R.plurals.value_hours, it.toInt(), it.toInt()))
+        },
+        h.lifeUsed?.let { Stat(R.string.stat_life_used, Icons.Outlined.BatteryStd, context.getString(R.string.value_percent, it)) },
+        h.availableSpare?.let { Stat(R.string.stat_spare, Icons.Outlined.Inventory2, context.getString(R.string.value_percent, it)) },
+        h.reallocated?.let { Stat(R.string.stat_reallocated, Icons.Outlined.SwapHoriz, it.toString()) },
+        h.pending?.let { Stat(R.string.stat_pending, Icons.Outlined.HourglassEmpty, it.toString()) },
+        h.uncorrectable?.let { Stat(R.string.stat_uncorrectable, Icons.Outlined.ReportProblem, it.toString()) },
+        h.crcErrors?.let { Stat(R.string.stat_crc, Icons.Outlined.Cable, it.toString()) },
+        h.mediaErrors?.let { Stat(R.string.stat_media_errors, Icons.Outlined.ErrorOutline, it.toString()) },
+        h.errorEntries?.let { Stat(R.string.stat_error_log, Icons.AutoMirrored.Outlined.ListAlt, it.toString()) },
+        h.unsafeShutdowns?.let { Stat(R.string.stat_unsafe_shutdowns, Icons.Outlined.PowerOff, it.toString()) },
+        h.powerCycles?.let { Stat(R.string.stat_power_cycles, Icons.Outlined.PowerSettingsNew, it.toString()) },
+        h.bytesRead?.let { Stat(R.string.stat_read, Icons.Outlined.Download, formatSize(context, it, locale)) },
+        h.bytesWritten?.let { Stat(R.string.stat_written, Icons.Outlined.Upload, formatSize(context, it, locale)) },
     )
     FlowRow(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        tiles.forEach { (label, value) -> StatTile(label, value) }
+        tiles.forEach { StatTile(it) }
     }
 }
 
+/** A number of the disk: its name, an icon and the value. */
+private class Stat(val label: Int, val icon: ImageVector, val value: String)
+
 @Composable
-private fun StatTile(label: Int, value: String) {
-    Surface(shape = RoundedCornerShape(16.dp), color = MaterialTheme.colorScheme.surfaceContainerLow, modifier = Modifier.width(180.dp)) {
-        Column(Modifier.padding(16.dp)) {
-            Text(stringResource(label), style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
-            Spacer(Modifier.size(4.dp))
-            Text(value, style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Medium)
+private fun StatTile(stat: Stat) {
+    Surface(shape = RoundedCornerShape(20.dp), color = MaterialTheme.colorScheme.surfaceContainerLow, modifier = Modifier.width(196.dp)) {
+        Column(Modifier.padding(18.dp)) {
+            IconBadge(stat.icon, size = 36.dp)
+            Spacer(Modifier.height(12.dp))
+            Text(stringResource(stat.label), style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Spacer(Modifier.size(2.dp))
+            Text(stat.value, style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.SemiBold)
         }
     }
 }
@@ -189,12 +251,10 @@ private val COLUMN_WEIGHTS = listOf(0.5f, 3f, 0.8f, 0.8f, 0.8f, 1.5f)
 private fun AttributeTable(attributes: List<SmartAttribute>) {
     val context = LocalContext.current
     DetailsCard {
-        Text(stringResource(R.string.attributes_title), style = MaterialTheme.typography.titleMedium)
-        Spacer(Modifier.size(6.dp))
+        CardHeader(Icons.Outlined.TableRows, stringResource(R.string.attributes_title))
         val header = listOf(R.string.attr_col_id, R.string.attr_col_name, R.string.attr_col_value, R.string.attr_col_worst,
             R.string.attr_col_threshold, R.string.attr_col_raw).map { stringResource(it) }
         AttributeRow(header, isHeader = true, isFailing = false)
-        HorizontalDivider()
         attributes.forEach { a ->
             val name = ATTRIBUTE_NAMES[a.id]?.let(context::getString) ?: context.getString(R.string.attr_unknown, a.id)
             AttributeRow(listOf("${a.id}", name, "${a.value}", "${a.worst}", "${a.threshold}", "${a.raw}"), isHeader = false, isFailing = a.isFailing)
@@ -204,8 +264,11 @@ private fun AttributeTable(attributes: List<SmartAttribute>) {
 
 @Composable
 private fun AttributeRow(cells: List<String>, isHeader: Boolean, isFailing: Boolean) {
-    val color = if (isFailing) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurface
-    Row(Modifier.fillMaxWidth().padding(vertical = 4.dp)) {
+    val colors = MaterialTheme.colorScheme
+    val color = if (isFailing) colors.onErrorContainer else colors.onSurface
+    val background = listOf(isHeader to colors.surfaceContainerHigh, isFailing to colors.errorContainer)
+        .firstOrNull { it.first }?.second ?: Color.Transparent
+    Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp)).background(background).padding(horizontal = 10.dp, vertical = 6.dp)) {
         cells.zip(COLUMN_WEIGHTS).forEachIndexed { index, (text, weight) ->
             Text(
                 text, modifier = Modifier.weight(weight),

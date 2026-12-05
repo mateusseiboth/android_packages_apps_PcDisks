@@ -1,6 +1,7 @@
 package org.lineageos.pcdisks.ui
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.hoverable
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -56,7 +57,7 @@ import org.lineageos.pcdisks.core.Bus
 import org.lineageos.pcdisks.core.Disk
 import org.lineageos.pcdisks.core.HealthStatus
 
-private val ROW_SHAPE = RoundedCornerShape(12.dp)
+private val ROW_SHAPE = RoundedCornerShape(16.dp)
 const val SIDEBAR_WIDTH = 280
 
 private val CARD_READER = Regex("(?i)card|reader|\\bsd\\b|mmc")
@@ -75,12 +76,13 @@ private val ICON_RULES: List<Pair<(Disk) -> Boolean, ImageVector>> = listOf(
 
 fun diskIcon(disk: Disk): ImageVector = ICON_RULES.first { (applies, _) -> applies(disk) }.second
 
+/** The health of a disk as a theme color: the dynamic scheme has no fixed green or amber, so good is primary. */
 @Composable
 fun healthColor(status: HealthStatus): Color {
     val colors = MaterialTheme.colorScheme
     return mapOf(
-        HealthStatus.GOOD to Color(0xFF2E9E5B),
-        HealthStatus.WARNING to Color(0xFFE0A100),
+        HealthStatus.GOOD to colors.primary,
+        HealthStatus.WARNING to colors.tertiary,
         HealthStatus.FAILING to colors.error,
         HealthStatus.UNKNOWN to colors.outline,
     ).getValue(status)
@@ -90,10 +92,24 @@ fun healthColor(status: HealthStatus): Color {
 fun Sidebar(vm: DisksViewModel) {
     Column(
         Modifier.width(SIDEBAR_WIDTH.dp).fillMaxHeight().background(MaterialTheme.colorScheme.surfaceContainer)
-            .verticalScroll(rememberScrollState()).padding(horizontal = 8.dp, vertical = 12.dp),
+            .verticalScroll(rememberScrollState()).padding(start = 12.dp, end = 8.dp, top = 12.dp, bottom = 12.dp),
+        verticalArrangement = Arrangement.spacedBy(2.dp),
     ) {
-        Row(Modifier.padding(start = 12.dp, bottom = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-            Text(stringResource(R.string.app_name), style = MaterialTheme.typography.titleLarge, modifier = Modifier.weight(1f))
+        Row(Modifier.padding(start = 8.dp, bottom = 16.dp), verticalAlignment = Alignment.CenterVertically) {
+            IconBadge(
+                Icons.Filled.Storage,
+                size = 40.dp,
+                shape = RoundedCornerShape(12.dp),
+                container = MaterialTheme.colorScheme.primary,
+                content = MaterialTheme.colorScheme.onPrimary,
+            )
+            Spacer(Modifier.width(12.dp))
+            Text(
+                stringResource(R.string.app_name),
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.SemiBold,
+                modifier = Modifier.weight(1f),
+            )
             AppMenu(vm)
         }
         vm.snapshot.disks.forEach { disk -> DiskRow(vm, disk, disk.name == vm.selectedDisk) }
@@ -106,21 +122,26 @@ private fun DiskRow(vm: DisksViewModel, disk: Disk, isCurrent: Boolean) {
     val interaction = remember { MutableInteractionSource() }
     val isHovered by interaction.collectIsHoveredAsState()
     val colors = MaterialTheme.colorScheme
-    val background = listOf(isCurrent to colors.secondaryContainer, isHovered to colors.surfaceContainerHighest)
-        .firstOrNull { it.first }?.second ?: Color.Transparent
+    val background = hoverColor(isHovered, isCurrent)
     val status = (vm.health[disk.name] as? HealthState.Ready)?.health?.status
     Row(
         Modifier.fillMaxWidth().clip(ROW_SHAPE).background(background).hoverable(interaction)
             .clickable { vm.selectDisk(disk.name) }
             .onSecondaryClick { position -> vm.openMenu(MenuTarget.Disk(disk.name), position) }
-            .padding(horizontal = 12.dp, vertical = 10.dp),
+            .padding(horizontal = 10.dp, vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Box {
-            Icon(diskIcon(disk), contentDescription = null, tint = colors.onSurfaceVariant, modifier = Modifier.size(28.dp))
+            IconBadge(
+                diskIcon(disk),
+                size = 40.dp,
+                shape = RoundedCornerShape(12.dp),
+                container = if (isCurrent) colors.primaryContainer else colors.surfaceContainerHighest,
+                content = if (isCurrent) colors.onPrimaryContainer else colors.onSurfaceVariant,
+            )
             status?.let {
-                Box(Modifier.align(Alignment.BottomEnd).size(10.dp).clip(CircleShape).background(colors.surfaceContainer).padding(1.5.dp)) {
-                    Box(Modifier.fillMaxWidth().height(7.dp).clip(CircleShape).background(healthColor(it)))
+                Box(Modifier.align(Alignment.BottomEnd).size(13.dp).clip(CircleShape).background(colors.surfaceContainer).padding(2.dp)) {
+                    Box(Modifier.fillMaxWidth().height(9.dp).clip(CircleShape).background(healthColor(it)))
                 }
             }
         }

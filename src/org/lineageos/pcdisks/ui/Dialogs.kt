@@ -1,6 +1,11 @@
 package org.lineageos.pcdisks.ui
 
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.hoverable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsHoveredAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -17,7 +22,13 @@ import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.outlined.Label
 import androidx.compose.material.icons.filled.Warning
+import androidx.compose.material.icons.outlined.AddCircleOutline
+import androidx.compose.material.icons.outlined.CleaningServices
+import androidx.compose.material.icons.outlined.Delete
+import androidx.compose.material.icons.outlined.DeleteForever
+import androidx.compose.material.icons.outlined.Keyboard
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -38,10 +49,13 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
@@ -126,18 +140,9 @@ internal fun EraseWarning(text: String, warnings: List<Warning>) {
 
 @Composable
 private fun FormatChoices(kinds: List<FormatKind>, selected: FormatKind, onSelect: (FormatKind) -> Unit) {
-    Column {
+    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
         kinds.forEach { kind ->
-            Row(
-                Modifier.fillMaxWidth().clickable { onSelect(kind) }.padding(vertical = 2.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                RadioButton(selected = kind == selected, onClick = { onSelect(kind) })
-                Column {
-                    Text(stringResource(FORMAT_NAMES.getValue(kind)), style = MaterialTheme.typography.bodyLarge)
-                    Text(stringResource(FORMAT_HINTS.getValue(kind)), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                }
-            }
+            ChoiceRow(kind, selected, stringResource(FORMAT_NAMES.getValue(kind)), stringResource(FORMAT_HINTS.getValue(kind)), onSelect = onSelect)
         }
     }
 }
@@ -189,7 +194,8 @@ private fun FormatDialog(vm: DisksViewModel, p: Partition) {
     val submit = { if (isValid) vm.format(p, kind, label, passphrase) }
     AlertDialog(
         onDismissRequest = { vm.closeDialog() },
-        title = { Text(stringResource(R.string.format_title, partitionTitle(context, p))) },
+        icon = { DialogIcon(Icons.Outlined.CleaningServices, isDanger = true) },
+        title = { Text(stringResource(R.string.format_title, partitionTitle(context, p)), fontWeight = FontWeight.SemiBold) },
         text = {
             Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 EraseWarning(
@@ -218,7 +224,8 @@ private fun LabelDialog(vm: DisksViewModel, p: Partition) {
     LaunchedEffect(Unit) { runCatching { focus.requestFocus() } }
     AlertDialog(
         onDismissRequest = { vm.closeDialog() },
-        title = { Text(stringResource(R.string.label_title)) },
+        icon = { DialogIcon(Icons.AutoMirrored.Outlined.Label) },
+        title = { Text(stringResource(R.string.label_title), fontWeight = FontWeight.SemiBold) },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 Text(stringResource(R.string.label_text, partitionFullName(context, p, currentLocale())), style = MaterialTheme.typography.bodyMedium)
@@ -251,7 +258,8 @@ private fun CreateDialog(vm: DisksViewModel, free: FreeSpace) {
     val submit = { if (isValid) size?.let { vm.create(free, it, kind, label) } }
     AlertDialog(
         onDismissRequest = { vm.closeDialog() },
-        title = { Text(stringResource(R.string.create_title)) },
+        icon = { DialogIcon(Icons.Outlined.AddCircleOutline) },
+        title = { Text(stringResource(R.string.create_title), fontWeight = FontWeight.SemiBold) },
         text = {
             Column(Modifier.verticalScroll(rememberScrollState()).widthIn(min = 420.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 Text(stringResource(R.string.create_text, sizeText(free.size), diskFullName(context, disk)), style = MaterialTheme.typography.bodyMedium)
@@ -297,9 +305,18 @@ private val ERASE_HINTS: Map<EraseMode, Pair<Int, Int>> = mapOf(
     EraseMode.ZEROS to (R.string.erase_zeros to R.string.erase_zeros_hint),
 )
 
+/** A choice: a rounded row with a radio button, tinted while selected and under the pointer. */
 @Composable
 private fun <T> ChoiceRow(value: T, selected: T, title: String, hint: String, enabled: Boolean = true, onSelect: (T) -> Unit) {
-    Row(Modifier.fillMaxWidth().clickable(enabled = enabled) { onSelect(value) }, verticalAlignment = Alignment.CenterVertically) {
+    val interaction = remember { MutableInteractionSource() }
+    val isHovered by interaction.collectIsHoveredAsState()
+    Row(
+        Modifier.fillMaxWidth().clip(RowShape).background(hoverColor(isHovered && enabled, value == selected))
+            .hoverable(interaction)
+            .clickable(enabled = enabled) { onSelect(value) }
+            .padding(end = 12.dp, top = 4.dp, bottom = 4.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
         RadioButton(selected = value == selected, onClick = { onSelect(value) }, enabled = enabled)
         Column {
             Text(title, style = MaterialTheme.typography.bodyLarge)
@@ -317,13 +334,14 @@ private fun EraseDiskDialog(vm: DisksViewModel, name: String) {
     var table by remember { mutableStateOf(TableKind.GPT) }
     AlertDialog(
         onDismissRequest = { vm.closeDialog() },
-        title = { Text(stringResource(R.string.erase_title, diskTitle(context, disk))) },
+        icon = { DialogIcon(Icons.Outlined.DeleteForever, isDanger = true) },
+        title = { Text(stringResource(R.string.erase_title, diskTitle(context, disk)), fontWeight = FontWeight.SemiBold) },
         text = {
             Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 EraseWarning(stringResource(R.string.table_warning, diskFullName(context, disk)), Warnings.forDisk(disk, vm.snapshot))
-                Text(stringResource(R.string.erase_how), style = MaterialTheme.typography.titleSmall)
+                Text(stringResource(R.string.erase_how), style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.primary)
                 ERASE_HINTS.forEach { (value, texts) -> ChoiceRow(value, mode, stringResource(texts.first), stringResource(texts.second)) { mode = it } }
-                Text(stringResource(R.string.erase_table), style = MaterialTheme.typography.titleSmall)
+                Text(stringResource(R.string.erase_table), style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.primary)
                 TABLE_HINTS.forEach { (value, hint) ->
                     ChoiceRow(value, table, stringResource(TABLE_NAMES.getValue(value)), stringResource(hint), value != TableKind.MBR || fitsMbr(disk)) { table = it }
                 }
@@ -342,7 +360,8 @@ private fun ConfirmDeleteDialog(vm: DisksViewModel, p: Partition) {
     val disk = vm.diskOf(p) ?: return
     AlertDialog(
         onDismissRequest = { vm.closeDialog() },
-        title = { Text(stringResource(R.string.delete_title)) },
+        icon = { DialogIcon(Icons.Outlined.Delete, isDanger = true) },
+        title = { Text(stringResource(R.string.delete_title), fontWeight = FontWeight.SemiBold) },
         text = {
             EraseWarning(
                 stringResource(R.string.delete_warning, partitionFullName(context, p, currentLocale()), diskFullName(context, disk)),
@@ -355,6 +374,23 @@ private fun ConfirmDeleteDialog(vm: DisksViewModel, p: Partition) {
 }
 
 // Shortcuts.
+
+/** A shortcut drawn as a keyboard key. */
+@Composable
+private fun KeyCap(text: String) {
+    Surface(
+        shape = RoundedCornerShape(8.dp),
+        color = MaterialTheme.colorScheme.surfaceContainerHighest,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+    ) {
+        Text(
+            text,
+            style = MaterialTheme.typography.labelLarge,
+            fontFamily = FontFamily.Monospace,
+            modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+        )
+    }
+}
 
 private val COMMAND_NAMES: Map<DisksCommand, Int> = mapOf(
     DisksCommand.REFRESH to R.string.action_refresh, DisksCommand.OPEN to R.string.action_open,
@@ -371,13 +407,14 @@ private val COMMAND_NAMES: Map<DisksCommand, Int> = mapOf(
 private fun ShortcutsDialog(vm: DisksViewModel) {
     AlertDialog(
         onDismissRequest = { vm.closeDialog() },
-        title = { Text(stringResource(R.string.action_shortcuts)) },
+        icon = { DialogIcon(Icons.Outlined.Keyboard) },
+        title = { Text(stringResource(R.string.action_shortcuts), fontWeight = FontWeight.SemiBold) },
         text = {
             Column(Modifier.heightIn(max = 480.dp).verticalScroll(rememberScrollState())) {
                 COMMAND_NAMES.forEach { (command, name) ->
-                    Row(Modifier.fillMaxWidth().padding(vertical = 6.dp)) {
+                    Row(Modifier.fillMaxWidth().padding(vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
                         Text(stringResource(name), modifier = Modifier.weight(1f))
-                        Text(Shortcuts.keysOf(command).orEmpty(), color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        Shortcuts.keysOf(command)?.let { KeyCap(it) }
                     }
                 }
             }

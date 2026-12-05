@@ -1,6 +1,11 @@
 package org.lineageos.pcdisks.ui
 
 import android.app.Activity
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -12,24 +17,28 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.layout.width
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.MonitorHeart
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Refresh
-import androidx.compose.material.icons.filled.Storage
 import androidx.compose.material.icons.filled.ViewWeek
-import androidx.compose.material.icons.filled.WifiTetheringError
+import androidx.compose.material.icons.outlined.MonitorHeart
+import androidx.compose.material.icons.outlined.Storage
+import androidx.compose.material.icons.outlined.ViewWeek
+import androidx.compose.material.icons.outlined.WifiTetheringError
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledTonalButton
-import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.PlainTooltip
+import androidx.compose.material3.SegmentedButton
+import androidx.compose.material3.SegmentedButtonDefaults
+import androidx.compose.material3.SingleChoiceSegmentedButtonRow
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
@@ -57,6 +66,7 @@ import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import org.lineageos.pcdisks.DisksViewModel
 import org.lineageos.pcdisks.LoadState
@@ -89,9 +99,18 @@ fun DisksScreen(vm: DisksViewModel) {
 }
 
 private val STATE_VIEWS: Map<LoadState, @Composable (DisksViewModel) -> Unit> = mapOf(
-    LoadState.LOADING to { _ -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { CircularProgressIndicator() } },
+    LoadState.LOADING to { _ -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { LoadingState(R.string.state_loading) } },
     LoadState.UNREACHABLE to { vm ->
-        CenteredMessage(Icons.Filled.WifiTetheringError, R.string.state_unreachable, R.string.action_retry) { vm.retry() }
+        EmptyState(
+            Icons.Outlined.WifiTetheringError,
+            stringResource(R.string.state_unreachable),
+            container = MaterialTheme.colorScheme.errorContainer,
+            content = MaterialTheme.colorScheme.onErrorContainer,
+        ) {
+            FilledTonalButton(onClick = { vm.retry() }) {
+                ButtonContent(Icons.Filled.Refresh, R.string.action_retry)
+            }
+        }
     },
     LoadState.READY to { vm -> ReadyView(vm) },
 )
@@ -100,13 +119,17 @@ private val STATE_VIEWS: Map<LoadState, @Composable (DisksViewModel) -> Unit> = 
 private fun ReadyView(vm: DisksViewModel) {
     Row(Modifier.fillMaxSize()) {
         Sidebar(vm)
-        Column(Modifier.weight(1f).fillMaxSize().padding(top = 4.dp, end = 4.dp, bottom = 4.dp)) {
+        Column(Modifier.weight(1f).fillMaxSize().padding(top = 4.dp, end = 8.dp, bottom = 8.dp)) {
             val disk = vm.currentDisk
             HeaderBar(vm, disk)
-            Column(Modifier.fillMaxSize().clip(RoundedCornerShape(16.dp)).background(MaterialTheme.colorScheme.surface)) {
+            Column(Modifier.fillMaxSize().clip(PanelShape).background(MaterialTheme.colorScheme.surface)) {
                 JobBar(vm)
-                if (disk == null) return@Column CenteredMessage(Icons.Filled.Storage, R.string.state_no_disks)
-                PANE_VIEWS.getValue(vm.pane)(vm, disk)
+                if (disk == null) return@Column EmptyState(Icons.Outlined.Storage, stringResource(R.string.state_no_disks))
+                AnimatedContent(
+                    vm.pane,
+                    transitionSpec = { fadeIn(tween(200, delayMillis = 60)).togetherWith(fadeOut(tween(90))) },
+                    label = "pane",
+                ) { pane -> PANE_VIEWS.getValue(pane)(vm, disk) }
             }
         }
     }
@@ -117,34 +140,26 @@ private val PANE_VIEWS: Map<Pane, @Composable (DisksViewModel, Disk) -> Unit> = 
     Pane.HEALTH to { vm, disk -> HealthView(vm, disk) },
 )
 
-@Composable
-private fun CenteredMessage(icon: ImageVector, text: Int, action: Int? = null, onAction: () -> Unit = {}) {
-    Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.Center, horizontalAlignment = Alignment.CenterHorizontally) {
-        Icon(icon, contentDescription = null, tint = MaterialTheme.colorScheme.outline, modifier = Modifier.size(72.dp))
-        Spacer(Modifier.height(12.dp))
-        Text(stringResource(text), style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-        action?.let {
-            Spacer(Modifier.height(16.dp))
-            FilledTonalButton(onClick = onAction) { Text(stringResource(it)) }
-        }
-    }
-}
-
-private val PANES: List<Triple<Pane, ImageVector, Int>> = listOf(
-    Triple(Pane.PARTITIONS, Icons.Filled.ViewWeek, R.string.pane_partitions),
-    Triple(Pane.HEALTH, Icons.Filled.MonitorHeart, R.string.pane_health),
+/** The panes: outlined icon, and the filled one when selected. */
+private val PANES: List<Triple<Pane, Pair<ImageVector, ImageVector>, Int>> = listOf(
+    Triple(Pane.PARTITIONS, Icons.Outlined.ViewWeek to Icons.Filled.ViewWeek, R.string.pane_partitions),
+    Triple(Pane.HEALTH, Icons.Outlined.MonitorHeart to Icons.Filled.MonitorHeart, R.string.pane_health),
 )
 
 @Composable
 private fun HeaderBar(vm: DisksViewModel, disk: Disk?) {
-    Row(Modifier.fillMaxWidth().height(56.dp).padding(horizontal = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-        PANES.forEach { (pane, icon, label) ->
-            FilterChip(
-                selected = vm.pane == pane, onClick = { vm.pane = pane },
-                label = { Text(stringResource(label)) },
-                leadingIcon = { Icon(icon, contentDescription = null, modifier = Modifier.size(18.dp)) },
-                modifier = Modifier.padding(end = 8.dp),
-            )
+    Row(Modifier.fillMaxWidth().height(64.dp).padding(horizontal = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+        SingleChoiceSegmentedButtonRow {
+            PANES.forEachIndexed { index, (pane, icons, label) ->
+                val isSelected = vm.pane == pane
+                SegmentedButton(
+                    selected = isSelected,
+                    onClick = { vm.pane = pane },
+                    shape = SegmentedButtonDefaults.itemShape(index, PANES.size),
+                    icon = { Icon(if (isSelected) icons.second else icons.first, contentDescription = null, modifier = Modifier.size(18.dp)) },
+                    label = { Text(stringResource(label)) },
+                )
+            }
         }
         Spacer(Modifier.weight(1f))
         ToolButton(Icons.Filled.Refresh, R.string.action_refresh) { vm.run(DisksCommand.REFRESH) }
@@ -168,22 +183,30 @@ private fun DiskMenu(vm: DisksViewModel, disk: Disk) {
 @Composable
 private fun JobBar(vm: DisksViewModel) {
     val job = vm.job ?: return
-    Column(Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.secondaryContainer).padding(horizontal = 24.dp, vertical = 10.dp)) {
-        Text(
-            stringResource(R.string.job_line, stringResource(job.title), stringResource(STEP_TEXTS.getValue(job.step))),
-            style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSecondaryContainer,
-        )
-        Spacer(Modifier.height(6.dp))
+    Column(
+        Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 16.dp).clip(RowShape)
+            .background(MaterialTheme.colorScheme.secondaryContainer).padding(horizontal = 20.dp, vertical = 14.dp),
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp, color = MaterialTheme.colorScheme.onSecondaryContainer)
+            Spacer(Modifier.width(12.dp))
+            Text(
+                stringResource(R.string.job_line, stringResource(job.title), stringResource(STEP_TEXTS.getValue(job.step))),
+                style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium, color = MaterialTheme.colorScheme.onSecondaryContainer,
+            )
+        }
+        Spacer(Modifier.height(10.dp))
         Row(verticalAlignment = Alignment.CenterVertically) {
             val progress = job.progress
             Box(Modifier.weight(1f)) {
-                progress?.let { LinearProgressIndicator(progress = { it.fraction }, modifier = Modifier.fillMaxWidth()) }
-                    ?: LinearProgressIndicator(Modifier.fillMaxWidth())
+                progress?.let { LinearProgressIndicator(progress = { it.fraction }, modifier = Modifier.fillMaxWidth().height(6.dp)) }
+                    ?: LinearProgressIndicator(Modifier.fillMaxWidth().height(6.dp))
             }
             progress?.let {
                 Text(
                     stringResource(R.string.job_progress, sizeText(it.done), sizeText(it.total)),
-                    style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(start = 12.dp),
+                    style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSecondaryContainer,
+                    modifier = Modifier.padding(start = 12.dp),
                 )
             }
             if (job.isCancellable) TextButton(onClick = vm::cancelJob) { Text(stringResource(R.string.action_stop)) }

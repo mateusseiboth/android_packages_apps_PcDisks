@@ -26,6 +26,10 @@ GNOME Disks is the reference for features and layout (behavior only, no code or 
   attached image), its model and size ("No media" for empty CD/DVD drives and card readers, which are listed
   too), a dot with its health and a lock on the disk that holds the running system. The app menu (⋮ by the title)
   attaches a disk image and shows the shortcuts.
+- **Look**: the Files family. Partitions and Health are a segmented switch over a rounded panel; the disk header
+  has its icon in a large tonal square and pill chips; details, self-tests and SMART sit on rounded cards; the
+  health verdict is a card in the theme's tone for its status (primary when good, tertiary for attention, error
+  when failing), the same tone as the sidebar dot.
 - **Header**: model, size, bus, partition table, serial, device and a health chip (opens Health), with the disk
   menu (⋮): Format disk (quick, or overwrite with zeros, then GPT, MBR or no table), Create and Restore disk image,
   SMART data and self-tests, Drive settings (standby timer, APM), Benchmark, Eject (CD/DVD), Power off (USB),

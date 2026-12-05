@@ -160,6 +160,8 @@
     <!-- States -->
     <string name="state_unreachable">Não foi possível acessar o serviço de discos. Tente de novo.</string>
     <string name="state_no_disks">Nenhum disco encontrado.</string>
+    <string name="state_loading">Lendo os discos</string>
+    <string name="health_loading">Lendo a saúde do disco</string>
 
     <!-- Errors -->
     <string name="error_unreachable">O serviço de discos não respondeu. Tente de novo.</string>

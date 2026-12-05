@@ -160,6 +160,8 @@
     <!-- States -->
     <string name="state_unreachable">Disks could not reach the disk service. Try again.</string>
     <string name="state_no_disks">No disks found.</string>
+    <string name="state_loading">Reading the disks</string>
+    <string name="health_loading">Reading the health of the disk</string>
 
     <!-- Errors -->
     <string name="error_unreachable">The disk service did not answer. Try again.</string>
