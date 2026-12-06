@@ -16,7 +16,9 @@
 #define STAGE_DIR ".stage"
 #define MAX_SAME_NAME 99
 
-/* How each file system is mounted: its kernel name, and the owner options of those without owners. */
+/* How each file system is mounted: its kernel name, and the owner options of those without owners. Files owns
+ * them and writes; every other app only reads (0644 files, 0755 folders), because raw paths under /mnt/pcdisks
+ * have no storage permission to open them up: a player that browses them is an "other" to the kernel. */
 static const struct fs_rule {
 	const char *fs;
 	const char *kernel;
@@ -25,9 +27,9 @@ static const struct fs_rule {
 	{ "ext4", "ext4", NULL },
 	{ "f2fs", "f2fs", NULL },
 	{ "btrfs", "btrfs", NULL },
-	{ "vfat", "vfat", "uid=%u,gid=%u,fmask=0007,dmask=0007,utf8,shortname=mixed" },
-	{ "exfat", "exfat", "uid=%u,gid=%u,umask=0007,iocharset=utf8" },
-	{ "ntfs", "ntfs3", "uid=%u,gid=%u,umask=0007,iocharset=utf8" },
+	{ "vfat", "vfat", "uid=%u,gid=%u,fmask=0133,dmask=0022,utf8,shortname=mixed" },
+	{ "exfat", "exfat", "uid=%u,gid=%u,fmask=0133,dmask=0022,iocharset=utf8" },
+	{ "ntfs", "ntfs3", "uid=%u,gid=%u,fmask=0133,dmask=0022,iocharset=utf8" },
 };
 
 static const struct fs_rule *find_fs_rule(const char *fs)

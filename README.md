@@ -93,7 +93,10 @@ in its free space are allowed.
   partition's name when it has no label; ` 2`, ` 3` when taken), `nosuid,nodev,noatime`, read-only on read-only
   disks. ext4, F2FS, Btrfs, NTFS (ntfs3), exFAT and FAT are mounted.
   - FAT, exFAT and NTFS have no owners: the files belong to Files' uid of the caller's user (`uid=,gid=` from
-    `/data/system/packages.list`, `umask=0007`).
+    `/data/system/packages.list`); Files writes, every other app can read them (`fmask=0133,dmask=0022`), so
+    players that browse `/mnt/pcdisks` by path can open the files. Android gives no storage gid for paths outside
+    `/storage`, and the media library only scans volumes vold manages, so apps that list by media library do not
+    see these partitions.
   - ext4, F2FS and Btrfs keep their owners. pc-disksd mounts them on a staging folder and moves an **id-mapped**
     copy (`open_tree`, `mount_setattr(MOUNT_ATTR_IDMAP)`, `move_mount`) to the final folder: the disk's owner
     (the owner of its root folder, else uid 1000, the first user of a Linux system) shows as Files' uid. Without
