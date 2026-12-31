@@ -1,30 +1,82 @@
-# pc-disksd: lists disks, mounts partitions under /mnt/pcdisks, formats them, edits partition tables and
-# reads SMART. The domain is permissive (the whole device is permissive for now), so it needs no allow
-# rules yet.
+# pc-disksd: Disks' root service. It lists the disks, mounts the person's partitions under /mnt/pcdisks, formats them,
+# edits partition tables, reads SMART and NVMe health, opens LUKS volumes (dm-crypt), attaches disk images (loop),
+# ejects optical discs and powers USB disks off. Enforcing; ext4, f2fs and btrfs mounts and dac_override are its
+# system/sepolicy exception (pc_disk_manager).
 type pc_disksd, domain, coredomain;
 type pc_disksd_exec, system_file_type, exec_type, file_type;
 type pc_disksd_socket, file_type, coredomain_socket, mlstrustedobject;
-# Where the person's partitions are mounted, and the label given to the files on them (context= mount option).
-type pc_disks_mnt_file, file_type;
-type pc_disks_media_file, file_type;
+# Where the person's partitions are mounted, and the label given to the files on them (context= mount option). No MLS
+# categories: every user's Files reads them.
+type pc_disks_mnt_file, file_type, mlstrustedobject;
+type pc_disks_media_file, file_type, mlstrustedobject;
 # Mount options and power settings kept across starts.
 type pc_disks_data_file, file_type, data_file_type, core_data_file_type;
 init_daemon_domain(pc_disksd)
-permissive pc_disksd;
+typeattribute pc_disksd pc_disk_manager;
 
-# TODO enforcing. What the service does that AOSP's neverallows forbid to a coredomain or that needs new rules:
-#   raw open/read/write and ioctls (BLKPG, BLKRRPART, SG_IO, NVME_IOCTL_ADMIN_CMD) on block_device and the
-#   disks' own block device types (domain.te: block_device), mounting ext4/f2fs/btrfs/vfat/exfat/ntfs3 on
-#   pc_disks_mnt_file (mount on labeled file systems), relabelfrom/relabelto for context= mounts,
-#   cap_sys_admin and cap_sys_rawio, unshare(CLONE_NEWUSER) and open_tree/mount_setattr/move_mount for the
-#   id-mapped mounts, reading /data/system/packages.list (packages_list_file), and running mke2fs, tune2fs,
-#   mkfs.exfat, mkfs.ntfs and newfs_msdos (each would need a domain transition or execute_no_trans).
-#   Round 2: the device-mapper control node and dm_device (dm-crypt for LUKS), /dev/loop-control and loop_device
-#   (LOOP_CONFIGURE with a file descriptor Disks passes, which may be a FUSE or media_rw file of the person),
-#   using fds received from system_app (fd use), CDROMEJECT on the optical drives' block devices, writing
-#   sysfs "delete" and USB "remove" (power off), BTRFS_IOC_RESIZE and FS_IOC_SETFSLABEL on private mounts,
-#   cap_chown and cap_fowner (take ownership), O_DIRECT reads and writes for the benchmark, reading and writing
-#   pc_disks_data_file, and running resize2fs, e2fsck, make_f2fs, resize.f2fs, fsck.f2fs, fsck.exfat,
-#   fsck.ntfs and fsck_msdos.
-#   Files (a platform_app of user 10) then needs to read and write pc_disks_mnt_file and pc_disks_media_file,
-#   which also need mlstrustedobject (the files carry no MLS categories).
+# Its socket (made by init), one fork per client, the client's credentials; Disks passes image files (loop) as fds,
+# which may be the person's files through FUSE or media_rw.
+allow pc_disksd pc_disksd_socket:sock_file rw_file_perms;
+allow pc_disksd self:unix_stream_socket { create_stream_socket_perms accept listen };
+allow pc_disksd system_app:fd use;
+allow pc_disksd { fuse media_rw_data_file system_app_data_file }:file { getattr read write map lock };
+# The Files app's uid for vfat, exfat and ntfs3 owners: /data/system/packages.list.
+allow pc_disksd packages_list_file:file r_file_perms;
+
+# The disks: listed in sysfs, opened raw (partition tables, signatures, wiping, benchmark, copies), with BLKPG,
+# BLKRRPART, BLKGETSIZE64, SG_IO (SMART), NVMe admin commands and CDROMEJECT; powered off through sysfs (delete, the USB
+# device's remove).
+r_dir_file(pc_disksd, sysfs)
+r_dir_file(pc_disksd, sysfs_devices_block)
+r_dir_file(pc_disksd, sysfs_loop)
+r_dir_file(pc_disksd, sysfs_usb)
+allow pc_disksd { sysfs sysfs_devices_block sysfs_usb }:file w_file_perms;
+allow pc_disksd pc_disk_block_device:blk_file { rw_file_perms ioctl lock };
+allow pc_disksd self:capability sys_admin;
+# SG_IO for SMART on SATA and USB disks; AOSP keeps sys_rawio to debug builds and a few daemons.
+userdebug_or_eng(`allow pc_disksd self:capability sys_rawio;')
+
+# Disk images (LOOP_CONFIGURE with the fd Disks passes) and LUKS volumes (dm-crypt through /dev/device-mapper).
+allow pc_disksd loop_control_device:chr_file rw_file_perms;
+allow pc_disksd loop_device:blk_file { rw_file_perms ioctl };
+allow pc_disksd dm_device:chr_file rw_file_perms;
+allow pc_disksd dm_device:blk_file { rw_file_perms ioctl };
+
+# The mount points and the mounts. context=pc_disks_media_file labels the files (the fallback without it keeps the file
+# system's own label: vfat, exfat, labeledfs, unlabeled for ntfs3). vfat and exfat are sdcard_type, ntfs3 has no label
+# until context=; ext4, f2fs and btrfs are labeledfs (pc_disk_manager).
+allow pc_disksd pc_disks_mnt_file:dir { create_dir_perms mounton };
+allow pc_disksd { vfat exfat labeledfs unlabeled }:filesystem { mount unmount relabelfrom };
+allow pc_disksd pc_disks_media_file:filesystem { mount unmount relabelto };
+allow pc_disks_media_file pc_disks_media_file:filesystem associate;
+allow pc_disksd { pc_disks_media_file vfat exfat }:dir { create_dir_perms mounton };
+allow pc_disksd { pc_disks_media_file vfat exfat }:{ file lnk_file } create_file_perms;
+# POSIX file systems get an id-mapped mount (a user namespace of its own, open_tree, mount_setattr, move_mount), and
+# "take ownership" chowns their trees; ntfs3's label is written through /proc/fs/ntfs3; ext4's and btrfs' label and size
+# through ioctls on the mounted folder.
+allow pc_disksd self:user_namespace create;
+allow pc_disksd self:capability { chown fowner fsetid setuid setgid dac_override dac_read_search };
+allow pc_disksd self:cap_userns { setuid setgid sys_admin };
+allow pc_disksd self:file rw_file_perms;
+allow pc_disksd proc:file w_file_perms;
+allow pc_disksd pc_disks_media_file:dir ioctl;
+
+# The file system tools, in this domain: mke2fs and make_f2fs (e2fs_exec), tune2fs, resize2fs, e2fsck, fsck.exfat and
+# fsck_msdos (fsck_exec), and the others in /system/bin (mkfs.exfat, newfs_msdos, mkfs.ntfs, fsck.ntfs, ntfsresize,
+# mkfs.btrfs, resize.f2fs, fsck.f2fs).
+allow pc_disksd { e2fs_exec fsck_exec system_file }:file rx_file_perms;
+allow pc_disksd { shell_exec toolbox_exec }:file rx_file_perms;
+
+# Its settings.
+allow pc_disksd pc_disks_data_file:dir create_dir_perms;
+allow pc_disksd pc_disks_data_file:file create_file_perms;
+
+# Disks runs as android.uid.system: it starts pc-disksd and talks to its socket.
+system_internal_prop(ctl_pc_disksd_prop)
+set_prop(system_app, ctl_pc_disksd_prop)
+unix_socket_connect(system_app, pc_disksd, pc_disksd)
+
+# Files (platform_app) and Disks show and use the mounted partitions.
+allow { platform_app system_app } pc_disks_mnt_file:dir r_dir_perms;
+allow { platform_app system_app } pc_disks_media_file:dir create_dir_perms;
+allow { platform_app system_app } pc_disks_media_file:{ file lnk_file } create_file_perms;

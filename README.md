@@ -291,9 +291,11 @@ a spare disk; read the Health pane of a SATA and an NVMe disk.
 
 ## SELinux
 
-`daemon/sepolicy/private`: the `pc_disksd` domain (permissive, like the rest of the device for now), its exec
-and socket types, `pc_disks_mnt_file` for `/mnt/pcdisks` and `pc_disks_media_file` for the `context=` mounts;
-`system_app` may start the service and connect. `pc_disksd.te` lists what an enforcing build still needs.
+`daemon/sepolicy/private`: the `pc_disksd` domain (enforcing), its exec and socket types, `pc_disks_mnt_file` for
+`/mnt/pcdisks` and `pc_disks_media_file` for the `context=` mounts (both readable by every user's Files);
+`system_app` may start the service and connect. The disks are `pc_disk_block_device` (device tree). Mounting ext4,
+f2fs and btrfs and `dac_override` are AOSP neverallows for a core domain: the domain carries the `pc_disk_manager`
+attribute of our system/sepolicy fork, which excepts it.
 
 ## Limits
 
