@@ -1,0 +1,2 @@
+# ntfs3's volume labels, /proc/fs/ntfs3/<dev>/label, which pc-disksd writes (pc_disksd.te).
+genfscon proc /fs/ntfs3 u:object_r:pc_proc_ntfs3:s0

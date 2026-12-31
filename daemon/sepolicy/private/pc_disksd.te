@@ -13,6 +13,9 @@ type pc_disks_media_file, file_type, mlstrustedobject;
 type pc_disks_data_file, file_type, data_file_type, core_data_file_type;
 init_daemon_domain(pc_disksd)
 typeattribute pc_disksd pc_disk_manager;
+# Plain sysfs (the disks' attributes, their delete and their USB device's remove) is the system/sepolicy exception
+# pc_hardware_sysfs_reader, with writing for pc_disk_manager (Treble keeps coredomains from plain sysfs).
+typeattribute pc_disksd pc_hardware_sysfs_reader;
 
 # Its socket (made by init), one fork per client, the client's credentials; Disks passes image files (loop) as fds,
 # which may be the person's files through FUSE or media_rw.
@@ -58,7 +61,10 @@ allow pc_disksd self:user_namespace create;
 allow pc_disksd self:capability { chown fowner fsetid setuid setgid dac_override dac_read_search };
 allow pc_disksd self:cap_userns { setuid setgid sys_admin };
 allow pc_disksd self:file rw_file_perms;
-allow pc_disksd proc:file w_file_perms;
+# /proc/fs/ntfs3/<dev>/label has a label of its own (genfs_contexts): Treble keeps coredomains from plain proc.
+type pc_proc_ntfs3, fs_type, proc_type;
+allow pc_disksd pc_proc_ntfs3:dir r_dir_perms;
+allow pc_disksd pc_proc_ntfs3:file rw_file_perms;
 allow pc_disksd pc_disks_media_file:dir ioctl;
 
 # The file system tools, in this domain: mke2fs and make_f2fs (e2fs_exec), tune2fs, resize2fs, e2fsck, fsck.exfat and
