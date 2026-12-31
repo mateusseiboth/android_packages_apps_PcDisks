@@ -71,6 +71,16 @@ allow pc_disksd pc_disks_media_file:dir ioctl;
 # fsck_msdos (fsck_exec), and the others in /system/bin (mkfs.exfat, newfs_msdos, mkfs.ntfs, fsck.ntfs, ntfsresize,
 # mkfs.btrfs, resize.f2fs, fsck.f2fs).
 allow pc_disksd { e2fs_exec fsck_exec system_file }:file rx_file_perms;
+# mkfs.exfat and newfs_msdos carry vold's label (mkfs_exec).
+allow pc_disksd mkfs_exec:file rx_file_perms;
+# Listing the disks and what backs a loop device (the VM log of 2026-12-30): /dev/block and /sys/class/block, the
+# external volumes' folder, and a stat of /dev/fuse and of backing files on the live ISO (iso9660) or the initramfs
+# (rootfs, /misc.img).
+allow pc_disksd block_device:dir r_dir_perms;
+r_dir_file(pc_disksd, sysfs_block)
+allow pc_disksd mnt_media_rw_file:dir r_dir_perms;
+allow pc_disksd fuse_device:chr_file getattr;
+allow pc_disksd { iso9660 rootfs }:file getattr;
 allow pc_disksd { shell_exec toolbox_exec }:file rx_file_perms;
 
 # Its settings.
