@@ -100,12 +100,13 @@ in its free space are allowed.
     see these partitions.
   - ext4, F2FS and Btrfs keep their owners. pc-disksd mounts them on a staging folder and moves an **id-mapped**
     copy (`open_tree`, `mount_setattr(MOUNT_ATTR_IDMAP)`, `move_mount`) to the final folder: the disk's owner
-    (the owner of its root folder, else uid 1000, the first user of a Linux system) shows as Files' uid. Disk root
-    stays uid and gid 0, and every other disk id shows as 2147483648 plus itself (`2147484649` is disk uid 1001):
-    Android never gives those ids to a process, so every file keeps a valid owner and a root shell reads and writes
-    all of it (files it creates belong to disk root), while apps still get only the "other" permission bits on files
-    that are not the person's. Mapping root needs `CAP_SETFCAP`; without it pc-disksd maps only the owner (root
-    then sees the rest as `overflowuid` and cannot open private folders), and without kernel support it falls back
+    (the owner of its root folder, else uid 1000, the first user of a Linux system) shows as Files' uid. Every
+    other disk id, root included, shows as 2147483648 plus itself (`2147483648` is disk root, `2147484649` disk uid
+    1001): Android never gives those ids to a process, so every file keeps a valid owner and a root shell reads all
+    of it, root-owned folders included (it cannot create files there: uid 0 has no disk id), while apps still get
+    only the "other" permission bits on files that are not the person's. No id is mapped to uid 0, so the map needs
+    no `CAP_SETFCAP`. If the kernel refuses that map, pc-disksd maps only the owner (root then sees the rest as
+    `overflowuid` and cannot open private folders), and without kernel support for id-mapped mounts it falls back
     to a plain mount. ext4 formatted by Disks gets its root folder owned by 1000.
   - pc-disksd tries the SELinux `context=u:object_r:pc_disks_media_file:s0` option first and mounts without it
     when the kernel or the policy refuses.
