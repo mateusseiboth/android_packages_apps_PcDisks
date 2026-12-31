@@ -120,12 +120,13 @@ static int write_proc_file(pid_t pid, const char *name, const char *text)
 }
 
 /* How the id-mapped mount shows each disk id (uid or gid). The disk's owner shows as Files' uid, so the person
- * owns their files. Disk root stays root, and every other disk id shows as HIDDEN_BASE plus itself: an id no
- * Android process has (Android uids and gids are Java ints, below 2^31). Every disk file then has a valid id, so
- * root (uid 0 with its capabilities) reads and writes all of it, while apps gain nothing: an app is never uid 0,
- * gid 0 or a hidden id, so the owner and group bits never match it and it gets the other bits, as before, and it
- * cannot create files (its uid has no disk id). Disk ids from HIDDEN_END up stay unmapped (overflowuid): the
- * kernel refuses an extent that reaches (u32)-1. */
+ * owns their files. Every other disk id, root included, shows as HIDDEN_BASE plus itself: an id no Android process
+ * has (Android uids and gids are Java ints, below 2^31). Every disk file then has a valid id, so root (uid 0 with
+ * its DAC capabilities) reads all of it, root-owned folders included (#687), while apps gain nothing: an app is
+ * never a hidden id, so the owner and group bits never match it and it gets the other bits, as before, and it
+ * cannot create files (its uid has no disk id). Root cannot create files either (uid 0 has no disk id). No extent
+ * maps to uid 0 outside, so the map needs no CAP_SETFCAP (verify_root_map in kernel/user_namespace.c). Disk ids
+ * from HIDDEN_END up stay unmapped (overflowuid): the kernel refuses an extent that reaches (u32)-1. */
 #define HIDDEN_BASE 0x80000000u
 #define HIDDEN_END 0x7fffffffu
 
@@ -135,23 +136,21 @@ struct idmap_extent {
 	unsigned count;
 };
 
-/* Up to 4 extents: owner, root, the hidden ids below the owner, the hidden ids above it. */
+/* Up to 3 extents: owner, the hidden ids below the owner (disk root among them), the hidden ids above it. */
 static int build_full_idmap(unsigned disk_id, unsigned person, struct idmap_extent *e)
 {
 	unsigned split = disk_id < HIDDEN_END ? disk_id : HIDDEN_END;
 	unsigned above = split + 1;
 	int n = 0;
 	e[n++] = (struct idmap_extent){ disk_id, person, 1 };
-	e[n] = (struct idmap_extent){ 0, 0, 1 };
-	n += disk_id && person; /* root is already taken when it is the owner or the person */
-	e[n] = (struct idmap_extent){ 1, HIDDEN_BASE + 1, split > 1 ? split - 1 : 0 };
+	e[n] = (struct idmap_extent){ 0, HIDDEN_BASE, split };
 	n += e[n].count > 0;
 	e[n] = (struct idmap_extent){ above, HIDDEN_BASE + above, HIDDEN_END > above ? HIDDEN_END - above : 0 };
 	n += e[n].count > 0;
 	return n;
 }
 
-/* Only the owner, as before #687: what is left when the kernel or the policy refuses to map root (CAP_SETFCAP). */
+/* Only the owner, as before #687: what is left when the kernel or the policy refuses the full map. */
 static int build_owner_idmap(unsigned disk_id, unsigned person, struct idmap_extent *e)
 {
 	e[0] = (struct idmap_extent){ disk_id, person, 1 };
