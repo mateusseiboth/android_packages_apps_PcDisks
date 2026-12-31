@@ -45,7 +45,8 @@ struct sys_ops {
 	int (*run_tool)(const struct sys_env *env, const char *const argv[], char *out, size_t cap);
 	/* The device (major:minor) holding the file behind a loop device. */
 	int (*find_loop_backing)(const struct sys_env *env, const char *loop_name, unsigned *major, unsigned *minor);
-	/* An id-mapped copy of the mount on stage at target: files of disk uid/gid appear as owner's. */
+	/* An id-mapped copy of the mount on stage at target: files of disk uid/gid appear as owner's, disk root stays
+	 * root and other disk ids appear as 2^31 plus themselves (ids no app has), so root can reach every file. */
 	int (*mount_idmapped)(const struct sys_env *env, const char *stage, const char *target, unsigned disk_uid,
 			      unsigned disk_gid, unsigned owner);
 	/* BLKPG for one partition of disk; start and length in bytes. */
