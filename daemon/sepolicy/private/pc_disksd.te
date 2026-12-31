@@ -59,9 +59,6 @@ allow pc_disksd { pc_disks_media_file vfat exfat }:{ file lnk_file } create_file
 # through ioctls on the mounted folder.
 allow pc_disksd self:user_namespace create;
 allow pc_disksd self:capability { chown fowner fsetid setuid setgid dac_override dac_read_search };
-# idmapped mounts that map uid 0, #687: writing a uid_map or gid_map line that maps uid 0 needs CAP_SETFCAP
-# (verify_root_map in kernel/user_namespace.c).
-allow pc_disksd self:capability setfcap;
 allow pc_disksd self:cap_userns { setuid setgid sys_admin };
 allow pc_disksd self:file rw_file_perms;
 # /proc/fs/ntfs3/<dev>/label has a label of its own (genfs_contexts): Treble keeps coredomains from plain proc.
