@@ -119,8 +119,67 @@ static int write_proc_file(pid_t pid, const char *name, const char *text)
 	return failed ? -1 : 0;
 }
 
-/* A user namespace that only maps the disk's owner to the app: uid_in/gid_in -> outside. Its fd, or -1. */
-static int make_idmap_userns(unsigned uid_in, unsigned gid_in, unsigned outside)
+/* How the id-mapped mount shows each disk id (uid or gid). The disk's owner shows as Files' uid, so the person
+ * owns their files. Every other disk id, root included, shows as HIDDEN_BASE plus itself: an id no Android process
+ * has (Android uids and gids are Java ints, below 2^31). Every disk file then has a valid id, so root (uid 0 with
+ * its DAC capabilities) reads all of it, root-owned folders included (#687), while apps gain nothing: an app is
+ * never a hidden id, so the owner and group bits never match it and it gets the other bits, as before, and it
+ * cannot create files (its uid has no disk id). Root cannot create files either (uid 0 has no disk id). No extent
+ * maps to uid 0 outside, so the map needs no CAP_SETFCAP (verify_root_map in kernel/user_namespace.c). Disk ids
+ * from HIDDEN_END up stay unmapped (overflowuid): the kernel refuses an extent that reaches (u32)-1. */
+#define HIDDEN_BASE 0x80000000u
+#define HIDDEN_END 0x7fffffffu
+
+struct idmap_extent {
+	unsigned inside; /* disk id */
+	unsigned outside; /* id the system sees */
+	unsigned count;
+};
+
+/* Up to 3 extents: owner, the hidden ids below the owner (disk root among them), the hidden ids above it. */
+static int build_full_idmap(unsigned disk_id, unsigned person, struct idmap_extent *e)
+{
+	unsigned split = disk_id < HIDDEN_END ? disk_id : HIDDEN_END;
+	unsigned above = split + 1;
+	int n = 0;
+	e[n++] = (struct idmap_extent){ disk_id, person, 1 };
+	e[n] = (struct idmap_extent){ 0, HIDDEN_BASE, split };
+	n += e[n].count > 0;
+	e[n] = (struct idmap_extent){ above, HIDDEN_BASE + above, HIDDEN_END > above ? HIDDEN_END - above : 0 };
+	n += e[n].count > 0;
+	return n;
+}
+
+/* Only the owner, as before #687: what is left when the kernel or the policy refuses the full map. */
+static int build_owner_idmap(unsigned disk_id, unsigned person, struct idmap_extent *e)
+{
+	e[0] = (struct idmap_extent){ disk_id, person, 1 };
+	return 1;
+}
+
+typedef int (*idmap_builder)(unsigned disk_id, unsigned person, struct idmap_extent *e);
+static const idmap_builder IDMAP_BUILDERS[] = { build_full_idmap, build_owner_idmap };
+
+static void format_idmap(const struct idmap_extent *e, int n, char *out, size_t cap)
+{
+	size_t len = 0;
+	out[0] = 0;
+	for (int i = 0; i < n && len < cap; i++) {
+		int w = snprintf(out + len, cap - len, "%u %u %u\n", e[i].inside, e[i].outside, e[i].count);
+		len += w > 0 ? (size_t)w : 0;
+	}
+}
+
+static int write_idmap(pid_t pid, const char *name, idmap_builder build, unsigned disk_id, unsigned person)
+{
+	struct idmap_extent e[4];
+	char map[192];
+	format_idmap(e, build(disk_id, person, e), map, sizeof map);
+	return write_proc_file(pid, name, map);
+}
+
+/* A user namespace whose maps (from build) show the disk's owner uid_in/gid_in as outside. Its fd, or -1. */
+static int make_idmap_userns(idmap_builder build, unsigned uid_in, unsigned gid_in, unsigned outside)
 {
 	int ready[2], hold[2];
 	if (pipe2(ready, O_CLOEXEC))
@@ -139,13 +198,12 @@ static int make_idmap_userns(unsigned uid_in, unsigned gid_in, unsigned outside)
 		(void)ignored;
 		_exit(0);
 	}
-	char c = 0, map[64], path[64];
+	char c = 0, path[64];
 	int fd = -1;
 	if (pid > 0 && read(ready[0], &c, 1) == 1 && c == 'K') {
-		snprintf(map, sizeof map, "%u %u 1\n", uid_in, outside);
-		int failed = write_proc_file(pid, "uid_map", map);
-		snprintf(map, sizeof map, "%u %u 1\n", gid_in, outside);
-		failed = failed || write_proc_file(pid, "setgroups", "deny") || write_proc_file(pid, "gid_map", map);
+		int failed = write_idmap(pid, "uid_map", build, uid_in, outside);
+		failed = failed || write_proc_file(pid, "setgroups", "deny") ||
+			 write_idmap(pid, "gid_map", build, gid_in, outside);
 		snprintf(path, sizeof path, "/proc/%d/ns/user", pid);
 		fd = failed ? -1 : open(path, O_RDONLY | O_CLOEXEC);
 	}
@@ -156,12 +214,21 @@ static int make_idmap_userns(unsigned uid_in, unsigned gid_in, unsigned outside)
 	return fd;
 }
 
+/* The first map of IDMAP_BUILDERS the kernel accepts. */
+static int find_idmap_userns(unsigned disk_uid, unsigned disk_gid, unsigned owner)
+{
+	int fd = -1;
+	for (size_t i = 0; fd < 0 && i < sizeof IDMAP_BUILDERS / sizeof *IDMAP_BUILDERS; i++)
+		fd = make_idmap_userns(IDMAP_BUILDERS[i], disk_uid, disk_gid, owner);
+	return fd;
+}
+
 static int linux_mount_idmapped(const struct sys_env *env, const char *stage, const char *target, unsigned disk_uid,
 				unsigned disk_gid, unsigned owner)
 {
 	(void)env;
 	int tree = (int)syscall(SYS_open_tree, AT_FDCWD, stage, OPEN_TREE_CLONE | OPEN_TREE_CLOEXEC);
-	int userns = tree >= 0 ? make_idmap_userns(disk_uid, disk_gid, owner) : -1;
+	int userns = tree >= 0 ? find_idmap_userns(disk_uid, disk_gid, owner) : -1;
 	struct mount_attr attr = { .attr_set = MOUNT_ATTR_IDMAP, .userns_fd = (unsigned)userns };
 	int failed = userns < 0 || syscall(SYS_mount_setattr, tree, "", AT_EMPTY_PATH, &attr, sizeof attr) ||
 		     syscall(SYS_move_mount, tree, "", AT_FDCWD, target, MOVE_MOUNT_F_EMPTY_PATH);

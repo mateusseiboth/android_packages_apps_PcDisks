@@ -1,7 +1,8 @@
 /*
  * Mounting partitions for the person: under the mount root (/mnt/pcdisks/<label>), where Files finds them.
  * FAT, exFAT and NTFS have no owners, so the files belong to Files' uid of the caller's user; ext4, F2FS and
- * Btrfs keep their owners, and an id-mapped mount shows the disk's owner as Files' uid.
+ * Btrfs keep their owners, and an id-mapped mount shows the disk's owner as Files' uid (other disk ids, root
+ * included, as 2^31 plus themselves).
  */
 #pragma once
 #include <stddef.h>
