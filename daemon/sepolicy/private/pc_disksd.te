@@ -35,6 +35,13 @@ r_dir_file(pc_disksd, sysfs_loop)
 r_dir_file(pc_disksd, sysfs_usb)
 allow pc_disksd { sysfs sysfs_devices_block sysfs_usb }:file w_file_perms;
 allow pc_disksd pc_disk_block_device:blk_file { rw_file_perms ioctl lock };
+# domain.te lists ioctls on every block device (allowxperm), which leaves only those unless a domain lists its own:
+# the partition table (BLKPG, BLKRRPART), the size, SMART (SG_IO, NVMe admin commands) and ejecting discs
+# (src/sysops_linux.c, jobs.c). Refused, the Health page of an NVMe disk stayed empty.
+allowxperm pc_disksd pc_disk_block_device:blk_file ioctl {
+  BLKGETSIZE64 BLKSSZGET BLKPBSZGET BLKPG BLKRRPART BLKFLSBUF SG_IO NVME_IOCTL_ADMIN_CMD NVME_IOCTL_ID CDROMEJECT
+  CDROM_DRIVE_STATUS
+};
 allow pc_disksd self:capability sys_admin;
 # SG_IO for SMART on SATA and USB disks; AOSP keeps sys_rawio to debug builds and a few daemons.
 userdebug_or_eng(`allow pc_disksd self:capability sys_rawio;')
@@ -112,3 +119,5 @@ allow pc_disksd pc_disks_media_file:filesystem relabelfrom;
 # A mount starts kernel threads (ext4's jbd2, the loop worker) whose priority the mount call path tries to set from
 # this process: refused, they keep the kernel's, and the mount works.
 dontaudit pc_disksd kernel:process setsched;
+# statfs of the mounted volumes (free space).
+allow pc_disksd pc_disks_media_file:filesystem getattr;
