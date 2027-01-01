@@ -96,3 +96,9 @@ unix_socket_connect(system_app, pc_disksd, pc_disksd)
 allow { platform_app system_app } pc_disks_mnt_file:dir r_dir_perms;
 allow { platform_app system_app } pc_disks_media_file:dir create_dir_perms;
 allow { platform_app system_app } pc_disks_media_file:{ file lnk_file } create_file_perms;
+
+# The disk list walks every block device and leaves out the APEX loop devices, their dm devices and the files behind
+# them: the size ioctls and the stats on those are refused and never needed.
+dontaudit pc_disksd loop_device:blk_file ioctl;
+dontaudit pc_disksd sysfs_dm:dir search;
+dontaudit pc_disksd staging_data_file:file getattr;
