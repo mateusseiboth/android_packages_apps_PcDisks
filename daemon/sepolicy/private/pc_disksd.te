@@ -103,6 +103,8 @@ unix_socket_connect(system_app, pc_disksd, pc_disksd)
 allow { platform_app system_app } pc_disks_mnt_file:dir r_dir_perms;
 allow { platform_app system_app } pc_disks_media_file:dir create_dir_perms;
 allow { platform_app system_app } pc_disks_media_file:{ file lnk_file } create_file_perms;
+# The free space of a mount (statfs), in Files' Devices list.
+allow { platform_app system_app } pc_disks_media_file:filesystem getattr;
 
 # The disk list walks every block device and leaves out the APEX loop devices, their dm devices and the files behind
 # them: the size ioctls and the stats on those are refused and never needed.
