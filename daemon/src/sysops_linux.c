@@ -16,6 +16,7 @@
 #include <sys/ioctl.h>
 #include <sys/mount.h>
 #include <sys/random.h>
+#include <sys/socket.h>
 #include <sys/stat.h>
 #include <sys/syscall.h>
 #include <sys/sysmacros.h>
@@ -178,11 +179,52 @@ static int write_idmap(pid_t pid, const char *name, idmap_builder build, unsigne
 	return write_proc_file(pid, name, map);
 }
 
+/* The child's side of make_idmap_userns: a new user namespace, and its own /proc/self/ns/user sent back over sock
+ * with 'K' ('E' when unshare failed). The parent opening /proc/<child>/ns/user instead is a ptrace access to a child
+ * that is not dumpable (this daemon has capabilities), which takes CAP_SYS_PTRACE: SELinux never grants it here. */
+static void send_own_userns(int sock)
+{
+	char c = 'E';
+	int ns = unshare(CLONE_NEWUSER) ? -1 : open("/proc/self/ns/user", O_RDONLY | O_CLOEXEC);
+	char control[CMSG_SPACE(sizeof(int))] = { 0 };
+	struct iovec iov = { .iov_base = &c, .iov_len = 1 };
+	struct msghdr mh = { .msg_iov = &iov, .msg_iovlen = 1 };
+	if (ns >= 0) {
+		c = 'K';
+		mh.msg_control = control;
+		mh.msg_controllen = sizeof control;
+		struct cmsghdr *cm = CMSG_FIRSTHDR(&mh);
+		cm->cmsg_level = SOL_SOCKET;
+		cm->cmsg_type = SCM_RIGHTS;
+		cm->cmsg_len = CMSG_LEN(sizeof(int));
+		memcpy(CMSG_DATA(cm), &ns, sizeof ns);
+	}
+	ssize_t ignored = sendmsg(sock, &mh, MSG_NOSIGNAL);
+	(void)ignored;
+}
+
+/* The descriptor the child sent with 'K', or -1. */
+static int receive_userns(int sock)
+{
+	char c = 0;
+	char control[CMSG_SPACE(sizeof(int))] = { 0 };
+	struct iovec iov = { .iov_base = &c, .iov_len = 1 };
+	struct msghdr mh = { .msg_iov = &iov, .msg_iovlen = 1, .msg_control = control, .msg_controllen = sizeof control };
+	if (recvmsg(sock, &mh, MSG_CMSG_CLOEXEC) != 1 || c != 'K')
+		return -1;
+	struct cmsghdr *cm = CMSG_FIRSTHDR(&mh);
+	if (!cm || cm->cmsg_level != SOL_SOCKET || cm->cmsg_type != SCM_RIGHTS || cm->cmsg_len != CMSG_LEN(sizeof(int)))
+		return -1;
+	int fd;
+	memcpy(&fd, CMSG_DATA(cm), sizeof fd);
+	return fd;
+}
+
 /* A user namespace whose maps (from build) show the disk's owner uid_in/gid_in as outside. Its fd, or -1. */
 static int make_idmap_userns(idmap_builder build, unsigned uid_in, unsigned gid_in, unsigned outside)
 {
 	int ready[2], hold[2];
-	if (pipe2(ready, O_CLOEXEC))
+	if (socketpair(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0, ready))
 		return -1;
 	if (pipe2(hold, O_CLOEXEC)) {
 		close(ready[0]), close(ready[1]);
@@ -192,20 +234,19 @@ static int make_idmap_userns(idmap_builder build, unsigned uid_in, unsigned gid_
 	if (pid == 0) {
 		close(hold[1]);
 		close(ready[0]);
-		char c = unshare(CLONE_NEWUSER) ? 'E' : 'K';
-		write_all(ready[1], &c, 1);
+		send_own_userns(ready[1]);
+		char c;
 		ssize_t ignored = read(hold[0], &c, 1);
 		(void)ignored;
 		_exit(0);
 	}
-	char c = 0, path[64];
-	int fd = -1;
-	if (pid > 0 && read(ready[0], &c, 1) == 1 && c == 'K') {
+	int fd = pid > 0 ? receive_userns(ready[0]) : -1;
+	if (fd >= 0) {
 		int failed = write_idmap(pid, "uid_map", build, uid_in, outside);
 		failed = failed || write_proc_file(pid, "setgroups", "deny") ||
 			 write_idmap(pid, "gid_map", build, gid_in, outside);
-		snprintf(path, sizeof path, "/proc/%d/ns/user", pid);
-		fd = failed ? -1 : open(path, O_RDONLY | O_CLOEXEC);
+		if (failed)
+			close(fd), fd = -1;
 	}
 	close(hold[1]);
 	if (pid > 0)

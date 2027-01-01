@@ -102,3 +102,13 @@ allow { platform_app system_app } pc_disks_media_file:{ file lnk_file } create_f
 dontaudit pc_disksd loop_device:blk_file ioctl;
 dontaudit pc_disksd sysfs_dm:dir search;
 dontaudit pc_disksd staging_data_file:file getattr;
+dontaudit pc_disksd sysfs_zram:dir search;
+# The staged mount (before context= applies) shows the file system's root unlabeled (ext4 without labels), and the
+# id-mapped mount is made again from a mount that already has pc_disks_media_file.
+allow pc_disksd unlabeled:dir getattr;
+allow pc_disksd pc_disks_media_file:filesystem relabelfrom;
+# The id map: the child sends its own /proc/self/ns/user over a socket pair (sysops_linux.c, make_idmap_userns): the
+# parent opening /proc/<child>/ns/user would take sys_ptrace (AOSP neverallow). The socket pair is covered above.
+# A mount starts kernel threads (ext4's jbd2, the loop worker) whose priority the mount call path tries to set from
+# this process: refused, they keep the kernel's, and the mount works.
+dontaudit pc_disksd kernel:process setsched;
