@@ -12,7 +12,11 @@ on property:sys.boot_completed=1
 
 service pc_disksd /system_ext/bin/pc-disksd
     user root
-    group root system
+    # readproc: /proc is mounted hidepid=2,gid=readproc. Outside that group every /proc/<pid> lookup is a ptrace check,
+    # and for the child that makes an id-mapped mount's user namespace (uid_map, setgroups, gid_map) that check wants
+    # CAP_SYS_PTRACE in the new namespace, which SELinux never grants here (cap_userns sys_ptrace, AOSP neverallow):
+    # the id-mapped mounts fell back to plain ones.
+    group root system readproc
     # Any user's system app connects (HSUM: user 10's gid is not system); pc-disksd checks the uid.
     socket pc_disksd stream 0666 root system
     disabled

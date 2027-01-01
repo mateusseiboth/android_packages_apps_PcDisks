@@ -181,7 +181,9 @@ static int write_idmap(pid_t pid, const char *name, idmap_builder build, unsigne
 
 /* The child's side of make_idmap_userns: a new user namespace, and its own /proc/self/ns/user sent back over sock
  * with 'K' ('E' when unshare failed). The parent opening /proc/<child>/ns/user instead is a ptrace access to a child
- * that is not dumpable (this daemon has capabilities), which takes CAP_SYS_PTRACE: SELinux never grants it here. */
+ * in another user namespace, which takes CAP_SYS_PTRACE there: SELinux never grants it here. The parent's writes to
+ * /proc/<child>/uid_map, setgroups and gid_map need no ptrace access only because the service is in the readproc group
+ * (pc-disksd.rc): outside it, /proc's hidepid=2 makes every /proc/<pid> lookup a ptrace check. */
 static void send_own_userns(int sock)
 {
 	char c = 'E';

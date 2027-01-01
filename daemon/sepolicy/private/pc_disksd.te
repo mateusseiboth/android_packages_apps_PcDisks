@@ -115,7 +115,10 @@ dontaudit pc_disksd sysfs_zram:dir search;
 allow pc_disksd unlabeled:dir getattr;
 allow pc_disksd pc_disks_media_file:filesystem relabelfrom;
 # The id map: the child sends its own /proc/self/ns/user over a socket pair (sysops_linux.c, make_idmap_userns): the
-# parent opening /proc/<child>/ns/user would take sys_ptrace (AOSP neverallow). The socket pair is covered above.
+# parent opening /proc/<child>/ns/user would take sys_ptrace (AOSP neverallow). The socket pair is covered above. The
+# parent then writes /proc/<child>/uid_map, setgroups and gid_map (self:file above); the service is in group readproc
+# (pc-disksd.rc), so /proc's hidepid=2 does not turn those lookups into ptrace checks, which in the child's new user
+# namespace want cap_userns sys_ptrace (AOSP neverallow). No ptrace permission of any kind.
 # A mount starts kernel threads (ext4's jbd2, the loop worker) whose priority the mount call path tries to set from
 # this process: refused, they keep the kernel's, and the mount works.
 dontaudit pc_disksd kernel:process setsched;

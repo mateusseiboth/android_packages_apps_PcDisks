@@ -303,6 +303,11 @@ a spare disk; read the Health pane of a SATA and an NVMe disk.
 f2fs and btrfs and `dac_override` are AOSP neverallows for a core domain: the domain carries the `pc_disk_manager`
 attribute of our system/sepolicy fork, which excepts it.
 
+The id-mapped mounts need no ptrace permission: the child that makes the user namespace sends its own
+`/proc/self/ns/user` back over a socket pair, and the service runs in group `readproc` (`pc-disksd.rc`), so `/proc`'s
+`hidepid=2` does not make the parent's `/proc/<child>/uid_map` writes a ptrace check (`cap_userns sys_ptrace` in the
+child's namespace, an AOSP neverallow). Without that group the mounts fell back to plain ones under enforcing.
+
 ## Limits
 
 - Tools that are not in the build, so those cases are disabled in the app:
