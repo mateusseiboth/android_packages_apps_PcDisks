@@ -67,6 +67,9 @@ allow pc_disksd { pc_disks_media_file vfat exfat }:{ file lnk_file } create_file
 allow pc_disksd self:user_namespace create;
 allow pc_disksd self:capability { chown fowner fsetid setuid setgid dac_override dac_read_search };
 allow pc_disksd self:cap_userns { setuid setgid sys_admin };
+# Fallback if group readproc (pc-disksd.rc) does not spare the ptrace check on the child's /proc/<pid>: CAP_SYS_PTRACE
+# only inside the user namespaces it makes (system/sepolicy exception for pc_disk_manager, cap_userns only).
+allow pc_disksd self:cap_userns sys_ptrace;
 allow pc_disksd self:file rw_file_perms;
 # /proc/fs/ntfs3/<dev>/label has a label of its own (genfs_contexts): Treble keeps coredomains from plain proc.
 type pc_proc_ntfs3, fs_type, proc_type;
