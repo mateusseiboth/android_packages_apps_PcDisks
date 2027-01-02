@@ -112,6 +112,8 @@ dontaudit pc_disksd loop_device:blk_file ioctl;
 dontaudit pc_disksd sysfs_dm:dir search;
 dontaudit pc_disksd staging_data_file:file getattr;
 dontaudit pc_disksd sysfs_zram:dir search;
+# PcInstaller's work mounts under /mnt/pc-installd while it installs: not the person's, never listed (cycle 23).
+dontaudit pc_disksd pc_installd_mnt_file:dir search;
 # The staged mount (before context= applies) shows the file system's root unlabeled (ext4 without labels), and the
 # id-mapped mount is made again from a mount that already has pc_disks_media_file.
 allow pc_disksd unlabeled:dir getattr;
